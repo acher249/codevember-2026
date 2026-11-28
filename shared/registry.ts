@@ -28,5 +28,6 @@ export const dayLoaders: Record<string, () => Promise<{ default: DayDefinition }
   "24-nest": () => import("../24-nest"),
   "25-veil": () => import("../25-veil"),
   "26-anamorph": () => import("../26-anamorph"),
-  "27-burrow": () => import("../27-burrow")
+  "27-burrow": () => import("../27-burrow"),
+  "28-hive": () => import("../28-hive")
 };

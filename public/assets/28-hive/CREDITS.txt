@@ -1,0 +1,5 @@
+Hive (Codevember day 28)
+
+Wood textures from Poly Haven (https://polyhaven.com), CC0:
+- kitchen_wood (the frame's pine)
+- wood_table_worn (the bench)

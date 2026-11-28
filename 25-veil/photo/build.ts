@@ -242,13 +242,14 @@ export function poolArrays(...parts: Float32Array[]): Arrays {
   return { position: pos, normal: normals(pos, index), index };
 }
 
-// What Watchers draws: the near figure's front at full detail, the far ones' coarser, the solid behind, and the hem.
+// What Watchers draws: the near figure's front at full detail, the far ones' from every other pixel (every third on a
+// phone), the solid behind, and the hem.
 // `light` (a phone): the near one from every other pixel, a quarter of the points (about 300k triangles, not 1.2M); at a
 // phone's size its folds and outline look the same.
 export type Built = { near: Arrays; far: Arrays; solid: Arrays; hem: Arrays };
 export function buildAll(meta: Meta, grid: Uint16Array, solid: ArrayBuffer, under?: Uint8Array, light = false): Built {
   const near = frontArrays(meta, grid, under, light ? 2 : 1, light ? 5 : 10);
-  const far = frontArrays(meta, grid, under, 3, 2);
+  const far = frontArrays(meta, grid, under, light ? 3 : 2, 2);
   const back = backArrays(meta, solid);
   return { near, far, solid: back, hem: poolArrays(near.position, back.position) };
 }

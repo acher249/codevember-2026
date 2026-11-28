@@ -156,6 +156,13 @@ Creating a fun, interactive three.js experience every day of November. One word,
       <a href="27-burrow">Code</a> · <a href="https://adamwebsite.com/codevember/27-burrow/">Live</a>
     </td>
   </tr>
+  <tr>
+    <td align="center" valign="top">
+      <a href="28-hive"><img src="videos/28-hive.gif" alt="Hive" width="260"></a><br>
+      <b>Day 28: <a href="28-hive">Hive</a></b><br>
+      <a href="28-hive">Code</a> · <a href="https://adamwebsite.com/codevember/28-hive/">Live</a>
+    </td>
+  </tr>
 </table>
 
 ## Quick start
@@ -182,7 +189,7 @@ You need [Node.js](https://nodejs.org) 20.9 or newer, and a browser with WebGPU,
 | 06 | [Orrery](06-orrery) | A clockwork solar system in brass. Turn the crank, or pull the Sun to break it apart. |
 | 07 | [Hollow](07-hollow) | A giant peach afloat at sunrise. Slice it open and pull out the stone. |
 | 08 | [Tesseract](08-tesseract) | A cube from the fourth dimension, turning itself inside out. |
-| 09 | [Membrane](09-membrane) | A smooth clay skin over simple shapes, with another skin under it, for ever. Swipe and it peels away in curls that float off. |
+| 09 | [Membrane](09-membrane) | A clay skin over simple shapes, with another under it, for ever. Swipe to peel it away. |
 | 10 | [Caustic](10-caustic) | Coloured glass in low sun, its light bent into bright colours on the table. |
 | 11 | [Rust](11-rust) | A rusted fence post, scanned from the real thing. |
 | 12 | [Feather](12-feather) | A pair of bird's wings built from the bone out, every feather on the bone it grows from. |
@@ -190,17 +197,18 @@ You need [Node.js](https://nodejs.org) 20.9 or newer, and a browser with WebGPU,
 | 14 | [Tension](14-tension) | An orb web beaded with dew, in four weathers. Pluck a thread and the spider comes running. |
 | 15 | [Mirage](15-mirage) | A little desert whose sand turns to water under your hand, and grows into an oasis. |
 | 16 | [Spore](16-spore) | A forest floor at night where spores you let go grow into a glowing, spreading bloom. |
-| 17 | [Kelp](17-kelp) | A kelp forest under a moving surface, with sardines that come by to look at you. Stir the water, pull the kelp about, and move the sun. |
-| 18 | [Pendulum](18-pendulum) | A can of paint swinging on a rope over a canvas in a daylit studio. Toss it and it draws; spin the bucket or the canvas, and keep the painting. |
-| 19 | [Erosion](19-erosion) | A clay sculpture hanging in a shaft of light. Drag across it to erode it cell by cell, the finest parts first, and wave away the dust; or grow it back out. |
-| 20 | [Cocoon](20-cocoon) | A chrysalis hanging under a branch in a dewy garden. Tap it and watch a butterfly split the case, climb out, fill and dry its wings, walk the branch and fly away; the next one's chrysalis grows. |
-| 21 | [Bolt](21-bolt) | A plasma globe floating in a dark room it lights itself. Touch the glass and the lightning finds your fingertip; turn on IRL Hands and touch it with your real fingers through the camera. |
-| 22 | [Echo](22-echo) | The AI bubble, floating in a hall of mirrors. Throw a GPU at it and watch it pop, the burst echoing out through every reflection in a storm of graphics cards and memory. |
-| 23 | [Magma](23-magma) | A microwave pocket, fresh out of the microwave, with magma for a filling. Bite the end and it pours out over the paper plate, scorching it and setting the crumbs alight; then add some pizza rolls and bite those too. |
-| 24 | [Nest](24-nest) | Three chicks shivering in a snowy nest, and a smart thermostat screwed to the tree. Turn it up and the snow melts, the leaves come out and the chicks thaw, cheer and put on sunglasses. Leave it alone and it goes Away. |
-| 25 | [Veil](25-veil) | Three veiled statues, close, in glass or marble before a world gone to soft light. Change their stone and the light behind them; switch on Glitch and they mosh between stones. |
-| 26 | [Anamorph](26-anamorph) | A chalk drawing of a swimming pool on a Brooklyn sidewalk. Walk round it, then tap it: the view sweeps to the one spot it was drawn for and it becomes real. Or pick a lava crack, a reef, a crystal cave, a pit or a subway. |
-| 27 | [Burrow](27-burrow) | A granite cliff at the edge of a forest. Walk up and dig in with a pick, light the dark with torches, lean ladders on ledges and tunnel on into caverns that never end: a glowworm grotto, a dinosaur's tomb, crystal pools, an abandoned camp. Keep what you find, and photograph it. |
+| 17 | [Kelp](17-kelp) | A kelp forest under a moving surface, with curious sardines. Stir the water and pull the kelp. |
+| 18 | [Pendulum](18-pendulum) | A can of paint swinging over a canvas. Toss it and it draws. |
+| 19 | [Erosion](19-erosion) | A clay sculpture in a shaft of light. Drag across it to wear it away. |
+| 20 | [Cocoon](20-cocoon) | A chrysalis under a branch. Tap it and a butterfly climbs out and flies away. |
+| 21 | [Bolt](21-bolt) | A plasma globe in a dark room. Touch the glass and the lightning finds your finger. |
+| 22 | [Echo](22-echo) | The AI bubble in a hall of mirrors. Throw a GPU at it and watch it pop. |
+| 23 | [Magma](23-magma) | A microwave pocket with magma for a filling. Bite it and it pours out. |
+| 24 | [Nest](24-nest) | Three chicks shivering in a snowy nest. Turn up the thermostat and spring comes. |
+| 25 | [Veil](25-veil) | Three veiled statues in glass or marble, before a world gone to soft light. |
+| 26 | [Anamorph](26-anamorph) | A chalk drawing on a Brooklyn sidewalk. Find the one spot it was drawn for and it becomes real. |
+| 27 | [Burrow](27-burrow) | A granite cliff at the edge of a forest. Dig in and tunnel on into caverns that never end. |
+| 28 | [Hive](28-hive) | A frame of capped honey with bees all over it. Cut the wax and the honey pours. |
 
 ## Controls
 

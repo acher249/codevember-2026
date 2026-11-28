@@ -245,3 +245,12 @@ The cliff's rock, the tunnels, caverns, finds, torches, ladders, grass and trees
 | [Shrub 03](https://polyhaven.com/a/shrub_03) (`public/assets/27-burrow/shrub_03/`) | Rico Cilliers, [Poly Haven](https://polyhaven.com) | CC0 |
 | [Hatchet](https://polyhaven.com/a/hatchet) (`public/assets/27-burrow/hatchet/`) | James Ray Cock and Ulan Cabanilla, [Poly Haven](https://polyhaven.com) | CC0 |
 | [Moss 003](https://ambientcg.com/view?id=Moss003) (`public/assets/27-burrow/moss_*`) | [ambientCG](https://ambientcg.com) | CC0 |
+
+## Hive
+
+The comb, the honey, the bees, the knife, the hives and meadow behind are made in code over these scans. The sounds are made in code too.
+
+| Asset | By | License |
+| --- | --- | --- |
+| [Kitchen Wood](https://polyhaven.com/a/kitchen_wood) (`public/assets/28-hive/kitchen_wood_*`, the frame's pine) | [Poly Haven](https://polyhaven.com) | CC0 |
+| [Wood Table Worn](https://polyhaven.com/a/wood_table_worn) (`public/assets/28-hive/wood_table_worn_*`, the bench) | [Poly Haven](https://polyhaven.com) | CC0 |

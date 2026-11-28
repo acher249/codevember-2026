@@ -114,6 +114,10 @@ export function CameraRig({ position, target, fov = 36, sprintFov = 0, limits, r
     camera.fov = flyFov.current = fov;
     camera.updateProjectionMatrix();
     controls.target.set(...target);
+    // Frames drawn before this, with the limits not yet worked out, may have left the turn clamped to nothing: undone, or
+    // the update below would swing the start round to face the subject.
+    controls.minAzimuthAngle = -Infinity;
+    controls.maxAzimuthAngle = Infinity;
     if (limits) {
       const each = eachWay(limits.turn, ["left", "right", "up", "down"]);
       const [left, right, up, down] = [each.left, each.right, each.up, each.down].map(THREE.MathUtils.degToRad);
