@@ -465,7 +465,7 @@ export default function HubStage({ day, onStep }: { day: CodevemberDay | null; o
           <SettingsProvider value={settings}>
             <GrabProvider value={registry}>
               <LookContext.Provider value={applyLook}>
-                <Post look={look} quality={tier} hasHaze={definition?.passes?.haze !== false} bounce={definition?.passes?.bounce !== false} halfBounce={definition?.passes?.halfBounce === true} overlay={definition?.passes?.overlay === true} veil={definition?.passes?.veil === true} depthOfField={definition?.passes?.depthOfField} sideBlur={definition?.passes?.sideBlur} chromatic={definition?.passes?.chromatic} rush={definition?.passes?.rush ?? definition?.explore === true} toneMapping={definition?.passes?.toneMapping} temporal={definition?.passes?.temporal} occlusion={definition?.passes?.occlusion} phase={phase} />
+                <Post look={look} quality={tier} hasHaze={definition?.passes?.haze !== false} bounce={definition?.passes?.bounce !== false} halfBounce={definition?.passes?.halfBounce === true} overlay={definition?.passes?.overlay === true} veil={definition?.passes?.veil === true} veilScale={definition?.passes?.veilScale} veilBare={definition?.passes?.veilBare === true} depthOfField={definition?.passes?.depthOfField} sideBlur={definition?.passes?.sideBlur} chromatic={definition?.passes?.chromatic} rush={definition?.passes?.rush ?? definition?.explore === true} toneMapping={definition?.passes?.toneMapping} temporal={definition?.passes?.temporal} occlusion={definition?.passes?.occlusion} phase={phase} />
                 <AdaptiveQuality
                   choice={choice}
                   floor={definition?.autoFloor}

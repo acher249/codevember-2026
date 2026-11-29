@@ -162,6 +162,11 @@ Creating a fun, interactive three.js experience every day of November. One word,
       <b>Day 28: <a href="28-hive">Hive</a></b><br>
       <a href="28-hive">Code</a> · <a href="https://adamwebsite.com/codevember/28-hive/">Live</a>
     </td>
+    <td align="center" valign="top">
+      <a href="29-portal"><img src="videos/29-portal.gif" alt="Portal" width="260"></a><br>
+      <b>Day 29: <a href="29-portal">Portal</a></b><br>
+      <a href="29-portal">Code</a> · <a href="https://adamwebsite.com/codevember/29-portal/">Live</a>
+    </td>
   </tr>
 </table>
 
@@ -209,6 +214,7 @@ You need [Node.js](https://nodejs.org) 20.9 or newer, and a browser with WebGPU,
 | 26 | [Anamorph](26-anamorph) | A chalk drawing on a Brooklyn sidewalk. Find the one spot it was drawn for and it becomes real. |
 | 27 | [Burrow](27-burrow) | A granite cliff at the edge of a forest. Dig in and tunnel on into caverns that never end. |
 | 28 | [Hive](28-hive) | A frame of capped honey with bees all over it. Cut the wax and the honey pours. |
+| 29 | [Portal](29-portal) | Rooms of old stone and ivy. Throw a portal at a wall, its twin at another, and walk through. |
 
 ## Controls
 

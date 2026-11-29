@@ -254,3 +254,19 @@ The comb, the honey, the bees, the knife, the hives and meadow behind are made i
 | --- | --- | --- |
 | [Kitchen Wood](https://polyhaven.com/a/kitchen_wood) (`public/assets/28-hive/kitchen_wood_*`, the frame's pine) | [Poly Haven](https://polyhaven.com) | CC0 |
 | [Wood Table Worn](https://polyhaven.com/a/wood_table_worn) (`public/assets/28-hive/wood_table_worn_*`, the bench) | [Poly Haven](https://polyhaven.com) | CC0 |
+
+## Portal
+
+The rooms' shapes, the plants, pipes, puddles, portals and their edges are made in code over these scans. Without the site's recorded sounds, the day plays its synthesised ones.
+
+| Asset | By | License |
+| --- | --- | --- |
+| [Dirty Concrete](https://polyhaven.com/a/dirty_concrete) (`public/assets/29-portal/dirty_concrete_*`, the hall's walls) | Rob Tuytel, [Poly Haven](https://polyhaven.com) | CC0 |
+| [Concrete Pavement](https://polyhaven.com/a/concrete_pavement) (`public/assets/29-portal/concrete_pavement_*`, the hall's floor) | Charlotte Baglioni, [Poly Haven](https://polyhaven.com) | CC0 |
+| [Oak Veneer 05](https://polyhaven.com/a/oak_veneer_05) (`public/assets/29-portal/oak_veneer_05_*`, the gallery's floor) | [Poly Haven](https://polyhaven.com) | CC0 |
+| [Red Brick 03](https://polyhaven.com/a/red_brick_03) (`public/assets/29-portal/red_brick_03_*`, the night atrium's walls) | Rob Tuytel, [Poly Haven](https://polyhaven.com) | CC0 |
+| [Granite Tile](https://polyhaven.com/a/granite_tile) (`public/assets/29-portal/granite_tile_*`, the night atrium's floor) | Charlotte Baglioni, [Poly Haven](https://polyhaven.com) | CC0 |
+| [Coast Sand Rocks 02](https://polyhaven.com/a/coast_sand_rocks_02) (`public/assets/29-portal/coast_sand_rocks_02_*`, the courtyard's stone) | Rob Tuytel, [Poly Haven](https://polyhaven.com) | CC0 |
+| [Sand 01](https://polyhaven.com/a/sand_01) (`public/assets/29-portal/sand_*`, the courtyard's joints) | Rob Tuytel, [Poly Haven](https://polyhaven.com) | CC0 |
+| [Bark Brown 02](https://polyhaven.com/a/bark_brown_02) (`public/assets/29-portal/bark_brown_02_*`, the trees' bark) | [Poly Haven](https://polyhaven.com) | CC0 |
+| [Moss 003](https://ambientcg.com/view?id=Moss003) (`public/assets/29-portal/moss_diff_1k.jpg`) | [ambientCG](https://ambientcg.com) | CC0 |

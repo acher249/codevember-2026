@@ -69,7 +69,8 @@ const LIVE: Record<number, string> = {
   25: "Three veiled statues, close, in glass or marble before a world gone to soft light. Change their stone and the light behind them; switch on Glitch and they mosh between stones.",
   26: "A chalk drawing of a swimming pool on a Brooklyn sidewalk. Walk round it, then tap it: the view sweeps to the one spot it was drawn for and it becomes real. Or pick a lava crack, a reef, a crystal cave, a pit or a subway.",
   27: "A granite cliff at the edge of a forest. Walk up and dig in with a pick, light the dark with torches, lean ladders on ledges and tunnel on into caverns that never end: a glowworm grotto, a dinosaur's tomb, crystal pools, an abandoned camp. Keep what you find, and photograph it.",
-  28: "A frame of capped honey in the late afternoon sun, bees crawling all over it. Drag the hot knife across the comb to cut the wax caps off, and the honey runs down the face, beads on the bar and drips into the tray."
+  28: "A frame of capped honey in the late afternoon sun, bees crawling all over it. Drag the hot knife across the comb to cut the wax caps off, and the honey runs down the face, beads on the bar and drips into the tray.",
+  29: "Rooms of old stone, brick and ivy to throw portals round. Call up a living blob of jelly, throw it at a wall, its twin at another, and walk through: out the other side, keeping your speed."
 };
 
 const CODEVEMBER_YEAR = 2026;

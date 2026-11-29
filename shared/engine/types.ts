@@ -150,7 +150,9 @@ export type DayDefinition = {
   // pixels to the device pixel, where the edges need it; for a scene that must look the same from its first frame.
   // occlusion false: no shading in creases, for a scene that has none to show.
   // veil: a layer (VEIL_LAYER) over the frame that hides what is behind it by its alpha, as fog does. Off by default.
-  passes?: { bounce?: boolean; halfBounce?: boolean; haze?: boolean; overlay?: boolean; veil?: boolean; depthOfField?: DepthOfField; sideBlur?: SideBlur; chromatic?: number; rush?: boolean; toneMapping?: "none"; temporal?: false; occlusion?: false };
+  // veilScale: the veil's resolution as a fraction of the screen's (0.5 unless set). veilBare: the veil drawn on a clear
+  // buffer without the scene's background, so only what is on its layer hides the frame (portals, panes).
+  passes?: { bounce?: boolean; halfBounce?: boolean; haze?: boolean; overlay?: boolean; veil?: boolean; veilScale?: number; veilBare?: boolean; depthOfField?: DepthOfField; sideBlur?: SideBlur; chromatic?: number; rush?: boolean | "lens"; toneMapping?: "none"; temporal?: false; occlusion?: false };
   settings?: SettingsSchema;
   hint?: string;
   // In place of the default controls line after the hint on desktop ("Drag to orbit, WASD to fly, scroll to zoom."),
