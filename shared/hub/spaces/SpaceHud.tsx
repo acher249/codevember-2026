@@ -7,7 +7,8 @@ import { sound, useSoundOn } from "@/shared/engine/sound";
 import { GithubIcon, REPO } from "@/shared/ui/github";
 import { LINKEDIN_URL, LinkedInIcon, X_URL, XIcon } from "@/shared/ui/social";
 import { PortalTip } from "../HubHud";
-import { requestView, setActionsElement, useHubState } from "../hub/state";
+import { FIRST, PICKS } from "@/30-dissolve/finale";
+import { finaleActions, requestView, setActionsElement, setFinale, useFinale, useHubState } from "../hub/state";
 import { SPACE } from "./list";
 // import { chooseSound, hubSound, SOUND_KINDS, useSounds, type SoundKind } from "../sounds";
 // import { CARD_MOVES, chooseMove, PACES, useMoves } from "./transitions";
@@ -26,14 +27,48 @@ export function SpaceHud() {
   const [touch, setTouch] = useState(false);
   useEffect(() => setTouch(window.matchMedia("(pointer: coarse)").matches), []);
   const follow = chosen.kind === "page";
+  const finale = useFinale();
+  // The version in play changes its hint as it goes (lit, burnt out, coming back), with nothing to tell the HUD: looked at
+  // a few times a second.
+  const [hint, setHint] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    if (!finale.on) return;
+    const look = () => setHint(finaleActions.hint);
+    look();
+    const timer = window.setInterval(look, 250);
+    return () => window.clearInterval(timer);
+  }, [finale]);
 
   return (
     <div className={`cv-hub-hud cv-space-hud ${view === "3d" ? "cv-space-hud-world" : ""} ${follow ? "cv-space-hud-follow" : ""}`}>
       <div className="cv-space-marks">
         {view === "3d" ? (
-          <button type="button" className="cv-pill" aria-pressed={soundOn} onClick={() => sound.toggle()}>
-            {soundOn ? "Sound on" : "Sound off"}
-          </button>
+          <div className="cv-space-settings">
+            {/* On the last day, which way the calendar comes apart, kept in the address so a link brings the same one. */}
+            {finale.on ? (
+              <label className="cv-pill cv-space-choice">
+                <span className="cv-space-choice-label">Dissolve</span>
+                <select
+                  value={finale.version || FIRST}
+                  disabled={moving}
+                  onChange={(event) => {
+                    const version = event.target.value;
+                    window.history.replaceState(null, "", `?v=${version}`);
+                    setFinale({ on: true, version });
+                  }}
+                >
+                  {(PICKS.some((pick) => pick.id === (finale.version || FIRST)) ? PICKS : [...PICKS, { id: finale.version, name: finale.version }]).map((pick) => (
+                    <option key={pick.id} value={pick.id}>
+                      {pick.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ) : null}
+            <button type="button" className="cv-pill" aria-pressed={soundOn} onClick={() => sound.toggle()}>
+              {soundOn ? "Sound on" : "Sound off"}
+            </button>
+          </div>
         ) : null}
       </div>
       {/* In place, the scene draws these as solid buttons on the page; here they stay, out of sight, for keyboards and screen readers. */}
@@ -108,9 +143,10 @@ export function SpaceHud() {
       </details>
       */}
       <p className={`cv-hub-hint ${view === "3d" && !moving ? "cv-hub-hint-on" : ""}`} aria-hidden={view !== "3d"}>
-        {touch ? SPACE.touchHint : SPACE.hint}
+        {finale.on && hint ? hint : touch ? SPACE.touchHint : SPACE.hint}
       </p>
-      <PortalTip touch={touch} go="enter" />
+      {/* On the last day a tap is what takes a day apart, so on a touch screen no card is left over it as it goes. */}
+      {finale.on && touch ? null : <PortalTip touch={touch} go={finale.on ? "" : "enter"} />}
       <nav className="cv-hub-links" aria-label="Codevember days">
         <h1>Codevember</h1>
         <ol>

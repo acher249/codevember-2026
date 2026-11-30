@@ -68,7 +68,8 @@ export function PortalTip({ touch, go }: { touch: boolean; go: string }) {
           </p>
           <p className="cv-hub-tip-word">{day.word}</p>
           {open && day.blurb ? <p className="cv-hub-tip-blurb">{day.blurb}</p> : null}
-          <p className="cv-hub-tip-go">{open ? `${touch ? "Tap" : "Click"} to ${go}` : `Opens November ${day.day}`}</p>
+          {/* On the last day (`go` empty) the days are only looked at, so nothing is offered. */}
+          {go ? <p className="cv-hub-tip-go">{open ? `${touch ? "Tap" : "Click"} to ${go}` : `Opens November ${day.day}`}</p> : null}
         </div>
       ) : null}
     </div>

@@ -15,6 +15,8 @@ const set = (patch: Partial<HubState>) => {
 
 export const hubState = () => state;
 export const requestView = (view: HubView) => {
+  // Day 30 is the world only: the way back to the page does nothing there.
+  if (view === "2d" && finale.on) return;
   if (!state.moving && state.view !== view) set({ view });
 };
 export const setMoving = (moving: boolean) => {
@@ -87,3 +89,48 @@ const subscribeTip = (listener: () => void) => {
   return () => tipListeners.delete(listener);
 };
 export const useTipDay = () => useSyncExternalStore(subscribeTip, () => tipDay, () => null);
+
+// The finale (day 30, Dissolve): the hub itself, opened straight into the world, its days pointed at but not entered,
+// and the version of Dissolve that takes the calendar apart. Off everywhere else, so the hub is as it always is.
+// The last day's address. It is always opened as a page of its own, never moved to inside the hub, so it starts fresh,
+// straight into the world (HubShell.tsx).
+export const FINALE = "30-dissolve";
+export type Finale = { on: boolean; version: string };
+const finaleListeners = new Set<() => void>();
+let finale: Finale = { on: false, version: "" };
+export const finaleState = () => finale;
+export const setFinale = (next: Finale) => {
+  if (next.on === finale.on && next.version === finale.version) return;
+  finale = next;
+  finaleListeners.forEach((listener) => listener());
+};
+// Whether every Dissolve version has been built and warmed (spaces/finale.tsx): the loader stays up until then.
+let finaleWarm = false;
+const warmListeners = new Set<() => void>();
+export const setFinaleWarm = (next: boolean) => {
+  if (next === finaleWarm) return;
+  finaleWarm = next;
+  warmListeners.forEach((listener) => listener());
+};
+const subscribeWarm = (listener: () => void) => {
+  warmListeners.add(listener);
+  return () => warmListeners.delete(listener);
+};
+export const useFinaleWarm = () => useSyncExternalStore(subscribeWarm, () => finaleWarm, () => false);
+// Once a version has set its buttons' words and its hint (finaleActions), for the HUD to show them.
+export const finaleReady = () => {
+  finale = { ...finale };
+  finaleListeners.forEach((listener) => listener());
+};
+const subscribeFinale = (listener: () => void) => {
+  finaleListeners.add(listener);
+  return () => finaleListeners.delete(listener);
+};
+const OFF: Finale = { on: false, version: "" };
+export const useFinale = () => useSyncExternalStore(subscribeFinale, () => finale, () => OFF);
+// What the finale's buttons do and say, set by the version in play: take it all apart, and put it back. `hint` replaces
+// the calendar's own line at the foot of the screen.
+// `gone` says whether a day has come apart far enough that it can no longer be pointed at (no rise, no tooltip).
+// `words`: how much of what the page brings with it still shows, 1 to 0, for it to go with the rest: the words under the
+// title, the buttons beside it, the days left, and the month's shadow on the floor.
+export const finaleActions: { dissolve?: () => void; again?: () => void; dissolveLabel?: string; hint?: string; gone?: (day: number) => boolean; words?: () => number } = {};

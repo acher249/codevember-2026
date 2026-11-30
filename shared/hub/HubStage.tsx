@@ -24,6 +24,7 @@ import { judged, keptUp, tooSlowAt } from "./judged";
 import { HubFallback } from "./HubFallback";
 import { setPrefaceFailed, usePreface } from "./preface";
 import { ReturnRig } from "./ReturnRig";
+import { useFinale } from "./hub/state";
 import { loadSpace } from "./spaces/loaders";
 import { SpaceHud } from "./spaces/SpaceHud";
 import { DEFAULT_LOOK, type DayDefinition, type Look, type QualityTier, type RenderPhase } from "@/shared/engine/types";
@@ -293,6 +294,7 @@ export default function HubStage({ day, onStep }: { day: CodevemberDay | null; o
   const registry = useGrabRegistry();
 
   const definition = loaded?.definition;
+  const finale = useFinale();
   const start = definition?.autoStart;
   const tier = choice === "auto" ? (start && TIER_RANK[start] < TIER_RANK[autoTier] ? start : autoTier) : choice;
   // What the warm-up may do about a slow scene: step Auto down a tier, if there is one above the day's floor. Not for the hub,
@@ -468,7 +470,9 @@ export default function HubStage({ day, onStep }: { day: CodevemberDay | null; o
                 <Post look={look} quality={tier} hasHaze={definition?.passes?.haze !== false} bounce={definition?.passes?.bounce !== false} halfBounce={definition?.passes?.halfBounce === true} overlay={definition?.passes?.overlay === true} veil={definition?.passes?.veil === true} veilScale={definition?.passes?.veilScale} veilBare={definition?.passes?.veilBare === true} depthOfField={definition?.passes?.depthOfField} sideBlur={definition?.passes?.sideBlur} chromatic={definition?.passes?.chromatic} rush={definition?.passes?.rush ?? definition?.explore === true} toneMapping={definition?.passes?.toneMapping} temporal={definition?.passes?.temporal} occlusion={definition?.passes?.occlusion} phase={phase} />
                 <AdaptiveQuality
                   choice={choice}
-                  floor={definition?.autoFloor}
+                  // On the last day the tier is held: a step down rebuilds every pass in view (a stall the visitor sees as
+                  // the calendar freezing mid-dissolve), and the calendar has next to nothing the lower tiers would spare.
+                  floor={finale.on ? tier : definition?.autoFloor}
                   tier={tier}
                   phase={phase}
                   onDowngrade={setAutoTier}

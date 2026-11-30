@@ -30,7 +30,8 @@ type Bee = {
   vel: THREE.Vector3;
   flown: number;
   // In the air: on its way out of the picture, gone, coming back, hanging about, or coming in to land; for how long.
-  trip: "out" | "away" | "back" | "hover" | "land";
+  // "far": one of the bees roaming the air behind the comb, never landing.
+  trip: "out" | "away" | "back" | "hover" | "land" | "far";
   timer: number;
   anchor: THREE.Vector3;
   q: THREE.Quaternion;
@@ -161,8 +162,10 @@ function wingGeometry() {
   return merged;
 }
 
-export function buildBees(l: Lighting, count: number, flyers: number, low = false) {
-  const total = count + flyers;
+// `count` on the comb (`onBars` of them starting out on the frame's bars), `flyers` in the air in front of it, `distant`
+// roaming the air behind it, out of focus.
+export function buildBees(l: Lighting, count: number, flyers: number, low = false, onBars = 0, distant = 0) {
+  const total = count + flyers + distant;
   const body = beeBody(low);
   // Each bee's gait phase, walking speed (for the legs), flap phase and whether it is flying.
   const gait = new THREE.InstancedBufferAttribute(new Float32Array(total * 4), 4);
@@ -265,12 +268,30 @@ export function buildBees(l: Lighting, count: number, flyers: number, low = fals
     if (kind < 0.75) return out.set((random() - 0.5) * 160, 70 + random() * 50, -20 + random() * 80);
     return out.set((random() - 0.5) * 120, (random() - 0.2) * 40, 90 + random() * 60);
   };
+  // Somewhere on the frame's bars: the top bar (out along its ears), the sides, or the bottom bar.
+  const onFrame = (b: Bee) => {
+    const where = random();
+    const side = random() < 0.5 ? -1 : 1;
+    if (where < 0.4) {
+      b.x = (random() - 0.5) * (COMB.width + 7);
+      b.y = COMB.height / 2 + 0.4 + random() * 1.5;
+    } else if (where < 0.75) {
+      b.x = side * (COMB.width / 2 + 0.35 + random() * 0.6);
+      b.y = (random() - 0.5) * (COMB.height + 1);
+    } else {
+      b.x = (random() - 0.5) * (COMB.width + 1.5);
+      b.y = BOTTOM_BAR + 0.3 + random() * 0.6;
+    }
+  };
+  // Somewhere in the air behind the comb, between it and the hives: out of focus there, a busy blur of bees.
+  const backdrop = (out: THREE.Vector3) => out.set((random() - 0.5) * 200, -30 + random() * 70, -12 - random() * 110);
   // In the air in front of the comb, where bees hang about.
   const loiter = (out: THREE.Vector3, near?: THREE.Vector3) =>
     near ? out.set(near.x + (random() - 0.5) * 6, near.y + (random() - 0.5) * 4, Math.max(2.5, near.z + (random() - 0.5) * 4)) : out.set((random() - 0.5) * 46, -11 + random() * 24, 3 + random() * 14);
 
   const bees: Bee[] = Array.from({ length: total }, (_, i) => {
     const air = i >= count;
+    const far = i >= count + flyers;
     const b = {
       x: 0,
       y: 0,
@@ -288,7 +309,7 @@ export function buildBees(l: Lighting, count: number, flyers: number, low = fals
       flown: 0,
       feedAt: -1,
       seed: random(),
-      trip: "hover",
+      trip: far ? "far" : "hover",
       timer: 2 + random() * 6,
       anchor: new THREE.Vector3(),
       q: new THREE.Quaternion(),
@@ -296,7 +317,15 @@ export function buildBees(l: Lighting, count: number, flyers: number, low = fals
       dance: 0
     } as Bee;
     onComb(b);
-    if (air) {
+    if (i < onBars + 3) onFrame(b);
+    if (far) {
+      backdrop(b.anchor);
+      b.x = b.anchor.x;
+      b.y = b.anchor.y;
+      b.z = b.anchor.z;
+      backdrop(b.goal);
+      b.vel.set((random() - 0.5) * 20, (random() - 0.5) * 6, (random() - 0.5) * 20);
+    } else if (air) {
       loiter(b.anchor);
       b.goal.copy(b.anchor);
       b.x = b.anchor.x;
@@ -351,9 +380,11 @@ export function buildBees(l: Lighting, count: number, flyers: number, low = fals
   const xAxis = new THREE.Vector3(1, 0, 0);
   const worldUp = new THREE.Vector3(0, 1, 0);
   const angleTo = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
-  const X = COMB.width / 2 + 0.6;
-  const YT = COMB.height / 2 + 1.8;
-  const YB = BOTTOM_BAR + 0.4;
+  // Where a walking bee may go: the comb and the frame's faces, the top bar out along its ears.
+  const X = COMB.width / 2 + 1.0;
+  const XT = COMB.width / 2 + 4.0;
+  const YT = COMB.height / 2 + 2.0;
+  const YB = BOTTOM_BAR + 0.15;
 
   // `knife`: where the blade touches the face, if it does; `honeyAt`: how much honey an open cell at a point holds.
   const update = (dt: number, time: number, knife: THREE.Vector3 | null, honeyAt: (x: number, y: number) => number) => {
@@ -376,6 +407,11 @@ export function buildBees(l: Lighting, count: number, flyers: number, low = fals
         pos.set(b.x, b.y, b.z);
         const toGoal = dir.copy(b.goal).sub(pos).length();
         let cruise = 12;
+        // Behind the comb: roaming from one point to the next, never landing.
+        if (b.trip === "far") {
+          cruise = 22;
+          if (toGoal < 4 || random() < dt * 0.15) backdrop(b.goal);
+        }
         // Out of the picture and gone a while; back from somewhere else, to hang about in front of the comb, or to land.
         if (b.trip === "out") {
           cruise = 70;
@@ -409,6 +445,13 @@ export function buildBees(l: Lighting, count: number, flyers: number, low = fals
             if (random() < 0.6) {
               b.trip = "land";
               b.goal.set(THREE.MathUtils.clamp(b.anchor.x + (random() - 0.5) * 8, -COMB.width / 2 + 1, COMB.width / 2 - 1), THREE.MathUtils.clamp(b.anchor.y + (random() - 0.5) * 6, -COMB.height / 2 + 1, COMB.height / 2 - 0.5), BODY_HEIGHT);
+              // Now and then onto the frame instead.
+              if (random() < 0.3) {
+                onFrame(b);
+                b.goal.set(b.x, b.y, BODY_HEIGHT);
+                b.x = pos.x;
+                b.y = pos.y;
+              }
             } else {
               b.trip = "out";
               farAway(b.goal);
@@ -438,9 +481,9 @@ export function buildBees(l: Lighting, count: number, flyers: number, low = fals
           b.vel.z += (want.z - b.vel.z) * Math.min(1, dt * 3.5) + (random() - 0.5) * jink * 0.5 * dt;
           b.x += b.vel.x * dt;
           b.y += b.vel.y * dt;
-          b.z = Math.max(BODY_HEIGHT, b.z + b.vel.z * dt);
+          b.z = b.trip === "far" ? b.z + b.vel.z * dt : Math.max(BODY_HEIGHT, b.z + b.vel.z * dt);
           // Never through the comb or the frame.
-          if (Math.abs(b.x) < X + 1 && b.y < YT + 1 && b.y > YB - 1 && b.z < 1.2 && b.trip !== "land") b.z = 1.2;
+          if (Math.abs(b.x) < X + 1 && b.y < YT + 1 && b.y > YB - 1 && b.z < 1.2 && b.trip !== "land" && b.trip !== "far") b.z = 1.2;
           const h = Math.atan2(b.vel.y, b.vel.x);
           const turning = angleTo(h - b.heading);
           b.heading += turning * Math.min(1, dt * 8);
@@ -541,13 +584,16 @@ export function buildBees(l: Lighting, count: number, flyers: number, low = fals
         b.x += Math.cos(b.heading) * b.speed * dt;
         b.y += Math.sin(b.heading) * b.speed * dt;
         // Over the comb and the frame, not off them: turn back in at the edges.
-        if (Math.abs(b.x) > X || b.y > YT || b.y < YB) {
+        const xMax = b.y > COMB.height / 2 + 0.2 ? XT : X;
+        if (Math.abs(b.x) > xMax || b.y > YT || b.y < YB) {
           b.heading += angleTo(Math.atan2(-b.y, -b.x) - b.heading) * Math.min(1, dt * 4);
-          b.x = THREE.MathUtils.clamp(b.x, -X, X);
+          b.x = THREE.MathUtils.clamp(b.x, -xMax, xMax);
           b.y = THREE.MathUtils.clamp(b.y, YB, YT);
         }
         b.gait += dt * b.speed * 9;
-        b.z = BODY_HEIGHT + (b.y > COMB.height / 2 ? 0.05 : 0) + Math.abs(Math.sin(b.gait * 0.5)) * 0.015 * Math.min(1, b.speed);
+        // The side bars stand a little proud of the comb's face.
+        const sideBar = b.y < COMB.height / 2 + 0.2 ? THREE.MathUtils.smoothstep(Math.abs(b.x), COMB.width / 2 - 0.1, COMB.width / 2 + 0.2) * 0.35 : 0;
+        b.z = BODY_HEIGHT + sideBar + (b.y > COMB.height / 2 ? 0.05 : 0) + Math.abs(Math.sin(b.gait * 0.5)) * 0.015 * Math.min(1, b.speed);
         b.bank *= 1 - Math.min(1, dt * 8);
       }
 
@@ -587,6 +633,6 @@ export function buildBees(l: Lighting, count: number, flyers: number, low = fals
   };
 
   // How busy the air is near the comb, for the buzz.
-  const flying = () => bees.reduce((a, b) => a + (b.mode === "fly" && b.trip !== "away" && b.trip !== "out" ? 1 : 0), 0);
+  const flying = () => bees.reduce((a, b) => a + (b.mode === "fly" && b.trip !== "away" && b.trip !== "out" && b.trip !== "far" ? 1 : 0), 0);
   return { bodies, wings, update, flying, bees, geometries: [body, wingGeo], materials: [bodyMaterial, wingMaterial] };
 }

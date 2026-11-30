@@ -10,6 +10,7 @@ import { dismissPrompt } from "../shared/engine/prompt";
 import { narrowScreen, useQuality } from "../shared/engine/quality";
 import { loadRetried, suspendRetried } from "../shared/engine/retry";
 import { useSettingAction } from "../shared/engine/settings";
+import { useMusic } from "../shared/engine/sound";
 import { StudioEnvironment } from "../shared/engine/studio";
 import type { DayDefinition } from "../shared/engine/types";
 import { followPrompt } from "../shared/ui/Follow";
@@ -29,6 +30,9 @@ import { crackle, plop, useSwarm } from "./sound";
 // Centimetres; the comb's middle at the origin, its face toward +z.
 
 // Close in at the right, the eye just off the comb's face, looking along it: bees large in front, the cells running away.
+// The owner's two tracks, played in turn.
+const MUSIC = ["/codevember/music/daytime-flower-garden.mp3", "/codevember/music/ancient-world-greek.mp3"];
+
 const START = new THREE.Vector3(27.5, -2.4, 7.1);
 const TARGET = new THREE.Vector3(15.7, -1.1, 0);
 const FOV = 34;
@@ -83,7 +87,7 @@ function Scene() {
   const comb = useMemo(() => buildComb(l), [l]);
   const setting = useMemo(() => buildSetting(l, scans, low), [l, scans, low]);
   const honey = useMemo(() => buildHoney(l, comb, low && PHONE), [l, comb, low]);
-  const bees = useMemo(() => buildBees(l, low ? 160 : 340, low ? 12 : 28, low && PHONE), [l, low]);
+  const bees = useMemo(() => buildBees(l, low ? 200 : 420, low ? 18 : 40, low && PHONE, low ? 40 : 80, PHONE ? 30 : low ? 60 : 100), [l, low]);
   const knife = useMemo(() => buildKnife(), []);
   useDispose(...comb.geometries, ...comb.materials, ...comb.textures, ...setting.geometries, ...setting.materials, ...honey.geometries, ...honey.materials, ...honey.textures, ...bees.geometries, ...bees.materials, ...knife.geometries, ...knife.materials);
 
@@ -236,6 +240,9 @@ function Scene() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gl, camera]);
 
+  // Two tracks in turn, a little louder than most days, the swarm still clear under them (owner, 28 Nov).
+  useMusic(MUSIC, 0.4);
+
   // A fresh frame: every cap back on, every cell full.
   useSettingAction("fresh", () => {
     const data = comb.data;
@@ -322,8 +329,9 @@ function Scene() {
 
     bees.update(dt, s.time, s.cutting ? s.point : null, honeyAt);
 
-    // The swarm's hum, more of it with more in the air; a plop as each string reaches the pool.
-    swarm(0.35 + Math.min(1, bees.flying() / 28) * 0.45);
+    // The swarm's hum, more of it with more in the air, kept under the music (the owner found it too loud, 28 Nov); a plop
+    // as each string reaches the pool.
+    swarm(0.22 + Math.min(1, bees.flying() / 28) * 0.3);
     const landed = honey.landings();
     if (landed > s.landed) plop(0.8, (Math.random() - 0.5) * 0.6);
     s.landed = landed;

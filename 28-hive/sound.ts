@@ -115,7 +115,7 @@ export function crackle(level: number, pan: number) {
       band.Q.value = 1.2;
       const env = context.createGain();
       env.gain.setValueAtTime(0, t);
-      env.gain.linearRampToValueAtTime(0.25 * level, t + 0.002);
+      env.gain.linearRampToValueAtTime(0.55 * level, t + 0.002);
       env.gain.exponentialRampToValueAtTime(0.0001, t + 0.03 + Math.random() * 0.03);
       src.connect(band);
       band.connect(env);
@@ -139,7 +139,7 @@ export function plop(level: number, pan: number) {
     osc.frequency.exponentialRampToValueAtTime(90, at + 0.12);
     const env = context.createGain();
     env.gain.setValueAtTime(0, at);
-    env.gain.linearRampToValueAtTime(0.22 * level, at + 0.006);
+    env.gain.linearRampToValueAtTime(0.5 * level, at + 0.006);
     env.gain.exponentialRampToValueAtTime(0.0001, at + 0.16);
     osc.connect(env);
     env.connect(p);

@@ -93,7 +93,8 @@ class SoundEngine {
   // One element for every day: phones only let an element play once a press has started it, and after that it can change track.
   private musicElement: HTMLAudioElement | null = null;
   private musicGain: GainNode | null = null;
-  private wantedMusic: { url: string; level: number } | null = null;
+  // `urls`: one track, looped, or several played in turn (`at` the one playing).
+  private wantedMusic: { urls: string[]; at: number; level: number } | null = null;
   // Set by `fadeMusic`: the track asked for is let die away, until another is asked for or it is brought back.
   private musicFading = false;
   // Whether the element has played once from a press. On a phone only that lets it start again later on its own.
@@ -199,6 +200,13 @@ class SoundEngine {
       created.addEventListener("error", () => {
         if (created.src) this.missingMusic.add(created.src);
       });
+      // Several tracks: on to the next when one ends (one alone loops, so never ends).
+      created.addEventListener("ended", () => {
+        const wanted = this.wantedMusic;
+        if (!wanted || wanted.urls.length < 2) return;
+        wanted.at = (wanted.at + 1) % wanted.urls.length;
+        this.startMusic();
+      });
       this.musicElement.loop = true;
       this.musicElement.preload = "auto";
       this.musicElement.setAttribute("playsinline", "");
@@ -213,9 +221,10 @@ class SoundEngine {
   private startMusic() {
     const wanted = this.wantedMusic;
     if (!wanted || !this.context || !this.master || this.muted || document.hidden) return;
-    const url = new URL(wanted.url, window.location.href).href;
+    const url = new URL(wanted.urls[wanted.at], window.location.href).href;
     if (this.missingMusic.has(url)) return;
     const element = this.element();
+    element.loop = wanted.urls.length < 2;
     if (element.src !== url) element.src = url;
     // Also when it is already playing: it may be on its way out, if the same track has just been asked for again.
     if (!this.musicFading) (this.musicGain as GainNode).gain.setTargetAtTime(wanted.level, this.context.currentTime, 0.8);
@@ -289,9 +298,9 @@ class SoundEngine {
   }
 
   // Asks for a day's track, and returns what stops it again.
-  music(url: string, level: number) {
+  music(url: string | string[], level: number) {
     this.musicFading = false;
-    const wanted = { url, level };
+    const wanted = { urls: typeof url === "string" ? [url] : url, at: 0, level };
     this.wantedMusic = wanted;
     this.startMusic();
     return () => {
@@ -1047,8 +1056,11 @@ export function useBed(kind: BedKind, level: number) {
 }
 
 // A day's background music, for as long as the component lasts.
-export function useMusic(url: string, level: number) {
-  useEffect(() => sound.music(url, level), [url, level]);
+// Several tracks are played in turn, round and round.
+export function useMusic(url: string | string[], level: number) {
+  const key = typeof url === "string" ? url : url.join("\n");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => sound.music(key.split("\n"), level), [key, level]);
 }
 
 // Something that happens now and then, at random, such as a bird calling. The callback may change between renders.

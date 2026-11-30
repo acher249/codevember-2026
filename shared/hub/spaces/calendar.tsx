@@ -20,6 +20,8 @@ import { Countdown, Floor, Motes } from "./setting";
 import { cardMove, useTransition, type TilePose } from "./transitions";
 import { onSheet, sheetOf, Unfold, usePageLayout, type Landing } from "./unfold";
 import { PLATE_ROOM, RAISE, type PageLayout } from "../hub/layout";
+import { useFinale } from "../hub/state";
+import { FinaleSlot } from "./finale";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- TSL's node types do not model every operator. */
 
@@ -204,7 +206,7 @@ const BADGE = { size: 0.62, depth: 0.16, mark: 0.36, gap: 0.16, rise: 0.3 };
 // Pointed at, a badge plays its whole move, however briefly it was pointed at: out, a full turn, and back only once it is
 // done and no longer pointed at. PLAY is how long the turn takes, in seconds.
 const PLAY = 1.1;
-type Badge = { link: (typeof LINKS)[number]; pivot: THREE.Object3D; body: THREE.Mesh; glow: { value: number }; rise: number; velocity: number; playAt: number };
+export type Badge = { link: (typeof LINKS)[number]; pivot: THREE.Object3D; body: THREE.Mesh; glow: { value: number }; rise: number; velocity: number; playAt: number };
 const smoother = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
 const smooth = (t: number) => t * t * (3 - 2 * t);
 
@@ -299,7 +301,7 @@ function faceMaterial(day: SpaceDay, words: THREE.Texture, blank: THREE.Texture)
   return { material, uniforms: u };
 }
 
-type Tile = {
+export type Tile = {
   day: SpaceDay;
   column: number;
   row: number;
@@ -320,7 +322,7 @@ type Tile = {
 
 // What is laid out one way or the other: the slab and what stands on it, and where the slab was built to stand for the month in
 // weeks.
-type Place = {
+export type Place = {
   slabBack: number;
   slabTop: number;
   slabSize: { w: number; h: number };
@@ -429,8 +431,24 @@ function arrange(built: { tiles: Tile[]; title: THREE.Mesh; badges: Badge[]; pla
 }
 
 // Its look is the definition's, below; the page over it sets its own on top (unfold.tsx).
+// The calendar as built, for the finale (day 30) to take apart.
+export type CalendarBuilt = {
+  group: THREE.Group;
+  tiles: Tile[];
+  bodies: THREE.InstancedMesh;
+  shadows: THREE.InstancedMesh;
+  title: THREE.Mesh;
+  badges: Badge[];
+  place: Place;
+};
+// The finale's say over the calendar, set by the version of Dissolve in play and empty on every other visit: `tile` once
+// each frame for each tile, after the calendar has placed it and before its body is drawn there (change its pivot to
+// move, turn or shrink it); `frame` once each frame after everything else, for the slab, frame, title and badges.
+export const finaleHook: { tile?: (tile: Tile, index: number) => void; frame?: (built: CalendarBuilt, delta: number) => void } = {};
+
 function Scene() {
   const days = useSpaceDays();
+  const finale = useFinale();
   const fonts = suspend(loadFonts, ["cv-space-calendar-fonts"]);
   const camera = useThree((state) => state.camera);
   // Going into a day, the posters' GPU copies are let go (pictures.ts).
@@ -829,6 +847,7 @@ function Scene() {
       tile.reveal = wanted ? tile.reveal + tile.revealing * delta : Math.min(tile.reveal + tile.revealing * delta, landed);
       if (!wanted && tile.reveal < 0) tile.reveal = tile.revealing = 0;
       tile.uniforms.reveal.value = tile.reveal;
+      finaleHook.tile?.(tile, i);
       tile.pivot.updateMatrix();
       bodies.setMatrixAt(i, tile.pivot.matrix);
       const rise = Math.max(0, tile.rise);
@@ -883,6 +902,7 @@ function Scene() {
       badge.pivot.scale.setScalar(shown * (1 + Math.max(0, badge.rise) * 0.12) + 1e-3);
       badge.glow.value = Math.max(0, badge.rise);
     }
+    finaleHook.frame?.(built, delta);
   });
 
   // The far lights only off the page: in place, the world is there on the page too, for the title and the buttons.
@@ -921,6 +941,7 @@ function Scene() {
         ) : null}
         <primitive object={built.group} />
       </Unfold>
+      {finale.on ? <FinaleSlot built={built} version={finale.version} /> : null}
     </>
   );
 }

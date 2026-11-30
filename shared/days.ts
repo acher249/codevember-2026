@@ -70,7 +70,8 @@ const LIVE: Record<number, string> = {
   26: "A chalk drawing of a swimming pool on a Brooklyn sidewalk. Walk round it, then tap it: the view sweeps to the one spot it was drawn for and it becomes real. Or pick a lava crack, a reef, a crystal cave, a pit or a subway.",
   27: "A granite cliff at the edge of a forest. Walk up and dig in with a pick, light the dark with torches, lean ladders on ledges and tunnel on into caverns that never end: a glowworm grotto, a dinosaur's tomb, crystal pools, an abandoned camp. Keep what you find, and photograph it.",
   28: "A frame of capped honey in the late afternoon sun, bees crawling all over it. Drag the hot knife across the comb to cut the wax caps off, and the honey runs down the face, beads on the bar and drips into the tray.",
-  29: "Rooms of old stone, brick and ivy to throw portals round. Call up a living blob of jelly, throw it at a wall, its twin at another, and walk through: out the other side, keeping your speed."
+  29: "Rooms of old stone, brick and ivy to throw portals round. Call up a living blob of jelly, throw it at a wall, its twin at another, and walk through: out the other side, keeping your speed.",
+  30: "The month's own calendar, on the last day. Set it alight and all of November burns away, leaving a thank-you in the embers; or bring it down in cubes, or turn it to dust."
 };
 
 const CODEVEMBER_YEAR = 2026;

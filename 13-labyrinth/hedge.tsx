@@ -402,13 +402,17 @@ function Hedges({ air, size, reach, beds }: { air: Air; size: number; reach: num
     const posts = batch(hedgeGeometry(THICK, THICK, fine * 0.8), material, size * size);
     // Only the walls between posts grow sprigs; their tucked-in ends are inside the posts.
     const density = tier === "high" ? 40 : tier === "medium" ? 34 : 16;
+    const far = batch(hedgeGeometry(WALL_LENGTH, THICK, 0.4), farMaterial, walls);
+    const farPosts = batch(hedgeGeometry(THICK, THICK, 0.35), farMaterial, size * size);
+    const archWalls = arch(WALL_LENGTH, farMaterial, ARCH * 2);
+    const archPosts = arch(THICK, farMaterial, ARCH);
     return {
       near,
-      far: batch(hedgeGeometry(WALL_LENGTH, THICK, 0.4), farMaterial, walls),
+      far,
       posts,
-      farPosts: batch(hedgeGeometry(THICK, THICK, 0.35), farMaterial, size * size),
-      archWalls: arch(WALL_LENGTH, farMaterial, ARCH * 2),
-      archPosts: arch(THICK, farMaterial, ARCH),
+      farPosts,
+      archWalls,
+      archPosts,
       fringes: density
         ? [sprigs(sprigGeometry(CELL - THICK, THICK, density, 7), sprig, near), sprigs(sprigGeometry(THICK, THICK, density, 11), sprig, posts)]
         : []
@@ -488,8 +492,9 @@ function Hedges({ air, size, reach, beds }: { air: Air; size: number; reach: num
     const step = Math.min(delta, 1 / 8);
     run.clock += step;
     const now = run.clock;
-    const cx = Math.floor(camera.position.x / CELL);
-    const cz = Math.floor(camera.position.z / CELL);
+    const eye = camera;
+    const cx = Math.floor(eye.position.x / CELL);
+    const cz = Math.floor(eye.position.z / CELL);
     if (!run.risen) {
       run.risen = true;
       maze.rise(slotOf(cz) * size + slotOf(cx), now + 0.4);
@@ -529,9 +534,9 @@ function Hedges({ air, size, reach, beds }: { air: Air; size: number; reach: num
     beds.needsUpdate = true;
     const { near, far, posts, farPosts } = parts;
     near.count = far.count = posts.count = farPosts.count = 0;
-    dress.start(camera as THREE.PerspectiveCamera);
-    const px = camera.position.x;
-    const pz = camera.position.z;
+    dress.start(eye as THREE.PerspectiveCamera);
+    const px = eye.position.x;
+    const pz = eye.position.z;
     for (let j = 0; j < size; j++) {
       const wz = nearest(j, cz);
       if (Math.abs(wz - cz) > reach) continue;

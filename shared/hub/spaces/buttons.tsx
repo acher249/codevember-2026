@@ -12,7 +12,7 @@ import { sound } from "@/shared/engine/sound";
 import { LINKEDIN_URL, REPO, X_URL } from "@/shared/ui/social";
 import { loadFonts } from "../hub/Hub";
 import { ACTIONS, goFonts, goLabel, RAISE, type PageLayout } from "../hub/layout";
-import { hubState, requestView } from "../hub/state";
+import { finaleActions, hubState, requestView } from "../hub/state";
 import { whole } from "../hub/text";
 import { hubSound } from "../sounds";
 import { unfold } from "./kit";
@@ -498,7 +498,9 @@ export function SolidButtons({ month, layout }: { month: THREE.Object3D; layout:
       const grow = 1 + button.rise * button.grow;
       button.pivot.position.z = button.rise * 7 * unfold.solid;
       button.pivot.position.y = SIZE.height / 2 + RAISE * unfold.solid;
-      button.pivot.scale.set(grow * popped + 1e-4, grow * popped + 1e-4, solid);
+      // On day 30, gone with the title as it comes apart, and back with it.
+      const kept = finaleActions.words?.() ?? 1;
+      button.pivot.scale.set(grow * popped * kept + 1e-4, grow * popped * kept + 1e-4, solid);
       // What is printed on it stays the same way in front of its face however flat it is, rather than being pressed into
       // it: pressed, the two would flicker through each other as it begins to stand out.
       // Flat, on the page, with it, so that it lies where the page as HTML shows it.

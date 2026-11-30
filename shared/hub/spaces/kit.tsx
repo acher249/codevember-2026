@@ -18,7 +18,7 @@ import type { Look } from "@/shared/engine/types";
 import { HUB_MUSIC } from "../posters";
 import { arrived, returnState } from "../returning";
 import { loadPosters } from "../hub/pictures";
-import { hubState, placeTip, setTipDay } from "../hub/state";
+import { FINALE, finaleActions, finaleState, hubState, placeTip, setTipDay } from "../hub/state";
 import { transition } from "./transitions";
 import { hubSound } from "../sounds";
 
@@ -433,7 +433,7 @@ export function useSpace({ targets, anchor, centre, close, flight = 2.15 }: Spac
       if (!hit) return null;
       for (let object: THREE.Object3D | null = hit.object; object; object = object.parent) {
         const found = list.find((target) => target.object === object);
-        if (found) return found.day;
+        if (found) return gone(found.day) ? null : found.day;
       }
       return null;
     };
@@ -449,8 +449,12 @@ export function useSpace({ targets, anchor, centre, close, flight = 2.15 }: Spac
         }
       }
     };
+    // On the last day, a day already taken apart is no longer there to point at.
+    const gone = (day: SpaceDay) => finaleState().on && !!finaleActions.gone?.(day.number);
     const enter = (day: SpaceDay) => {
       if (p.entering || p.leaving || !day.open) return;
+      // On the last day the calendar is the day: its days are pointed at, not entered.
+      if (finaleState().on) return void sound.play("click", { gain: 0.2, pitch: 0.6 });
       // From exactly where the eye is, turning and moving at once, both eased in and out.
       const target = orbitPoint.current?.clone() ?? camera.position.clone().add(camera.getWorldDirection(new THREE.Vector3()).multiplyScalar(12));
       unfold.left = { day: day.number, position: camera.position.clone(), quaternion: camera.quaternion.clone(), target, fov: camera.fov };
@@ -629,6 +633,8 @@ export function useSpace({ targets, anchor, centre, close, flight = 2.15 }: Spac
 
     // Over the day pointed at, a word on it.
     let tipped = 0;
+    // On the last day, a day pointed at that has since come apart lets go of the pointer.
+    if (p.hovered && finaleState().on && finaleActions.gone?.(p.hovered.number)) p.hovered = null;
     if (p.hovered && !p.entering && !p.leaving) {
       options.current.anchor(p.hovered, s.tip);
       s.tip.project(camera);
@@ -665,7 +671,8 @@ export function useSpace({ targets, anchor, centre, close, flight = 2.15 }: Spac
       }
       if (t >= 1 && e.dark && now - e.darkAt >= DARK && !e.gone) {
         e.gone = true;
-        router.push(`/${e.day.slug}/`);
+        if (e.day.slug === FINALE) window.location.assign(`/${FINALE}/`);
+        else router.push(`/${e.day.slug}/`);
       }
     }
   }, 0.9);

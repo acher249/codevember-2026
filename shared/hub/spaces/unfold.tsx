@@ -21,7 +21,7 @@ import { snap } from "../hub/text";
 import { layoutPage, PLATE_ROOM, RAISE, type PageLayout } from "../hub/layout";
 import { BG } from "../hub/materials";
 import { loadPosters } from "../hub/pictures";
-import { hubState, placeActions, resetView, setMoving } from "../hub/state";
+import { finaleActions, finaleState, hubState, placeActions, resetView, setMoving } from "../hub/state";
 import { SKY_LAYER, skyColour, unfold, type Palette } from "./kit";
 import { hover as showHover, pageSheet, place, shown } from "./mirror";
 import { cardMove, movePace, transition, type CardPose, type Transition } from "./transitions";
@@ -161,6 +161,8 @@ export function Unfold({ layout, month, rest, landing, look, palette, children }
     scroll: kept.scroll,
     target: kept.scroll,
     placed: false,
+    // Day 30, opened straight into the world: the camera still to be put at the calendar's starting view.
+    finale: false,
     still: false,
     // Until when the page is drawn though nothing seems to move on it (below), and what moved it last frame.
     awake: 0,
@@ -249,12 +251,14 @@ export function Unfold({ layout, month, rest, landing, look, palette, children }
     scroller.box.scrollTop = run.current.target;
   }, [layout, scroller]);
 
-  // Coming back from a day entered from the calendar: straight into the calendar. Otherwise the page, rising into view.
+  // Coming back from a day entered from the calendar, or on day 30: straight into the calendar. Otherwise the page, rising
+  // into view.
   useEffect(() => {
     const r = run.current;
     r.still = stillness();
-    const back = returnState().phase === "crossing" && unfold.lastView === "3d";
+    const back = finaleState().on || (returnState().phase === "crossing" && unfold.lastView === "3d");
     r.morph = back ? 1 : 0;
+    r.finale = finaleState().on;
     // The page rises into view once the loader has gone, not behind it; and not at all under the plain page (HubPage.tsx),
     // which it takes over from at rest.
     r.introAt = returnState().phase === "crossing" || prefaceState().up ? -100 : Infinity;
@@ -522,6 +526,19 @@ export function Unfold({ layout, month, rest, landing, look, palette, children }
         else r.handing = true;
       }
     }
+    // Day 30: the view the move into the calendar would have ended on, once the rig is there to turn round it.
+    if (r.finale && r.morph === 1 && orbitPoint.current) {
+      r.finale = false;
+      viewOf(r.view);
+      camera.position.copy(r.view.position);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(r.view.target);
+      camera.fov = r.view.fov;
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      orbitPoint.current.copy(r.view.target);
+      focusDistance.value = camera.position.distanceTo(r.view.target);
+    }
     const amount = ease(r.morph);
     unfold.amount = amount;
     const inWorld = r.morph === 1 && !hubState().moving;
@@ -755,7 +772,7 @@ export function Unfold({ layout, month, rest, landing, look, palette, children }
       } else if (item.title) {
         // Drawn as the page draws it while the page rests; the type, flat where it lies, comes through it as the move begins.
         alpha *= 1 - unfold.standing;
-      }
+      } else if (finaleActions.words) alpha *= finaleActions.words();
       item.opacity.value = alpha;
       mesh.visible = alpha > 0.001;
     }

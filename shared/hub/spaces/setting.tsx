@@ -10,6 +10,7 @@ import { mulberry32, unfold } from "./kit";
 import { inked, pageSheet, shown } from "./mirror";
 import { onSheet, PAGE_Z, sheetOf } from "./unfold";
 import { whole } from "../hub/text";
+import { finaleActions } from "../hub/state";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- TSL's node types do not model every operator. */
 
@@ -58,6 +59,8 @@ export function Floor({ layout }: { layout: PageLayout }) {
   useFrame(() => {
     built.fade.value = smooth(unfold.amount);
     built.group.visible = unfold.amount > 0;
+    // On day 30, the month's shadow goes as the month does.
+    built.shadow.visible = (finaleActions.words?.() ?? 1) > 0.01;
   });
 
   return <primitive object={built.group} />;
@@ -202,6 +205,8 @@ export function Countdown({ layout, month, plate, fonts }: { layout: PageLayout;
   // On the page, in it; then back onto the plate's face as the plate comes out behind it.
   useFrame(() => {
     built.mesh.position.set(at.x, at.y, THREE.MathUtils.lerp(PAGE_Z, plate + 0.004, smooth(unfold.plate)));
+    // On day 30, gone with the title as it comes apart.
+    built.mesh.visible = (finaleActions.words?.() ?? 1) > 0.5;
   });
 
   return null;

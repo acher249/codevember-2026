@@ -10,13 +10,19 @@ import { CrashScreen } from "@/shared/ui/Shell";
 import { makePortal } from "./portal";
 import { setPrefaceStep } from "./preface";
 import { finishReturn, requestReturn, returnState, useReturnState } from "./returning";
+import { FINALE, setFinale, useFinaleWarm } from "./hub/state";
 
 const HubStage = dynamic(() => withRetries(() => import("./HubStage")), { ssr: false });
 
 const HUB = "/";
+// Day 30 is the hub itself, coming apart (hub/state.ts): its address shows the calendar, not a day.
+export { FINALE };
+
+const slugOf = (pathname: string) => pathname.slice(HUB.length - 1).replace(/^\//, "").replace(/\/$/, "");
 
 function dayFromHubPath(pathname: string) {
-  const slug = pathname.slice(HUB.length - 1).replace(/^\//, "").replace(/\/$/, "");
+  const slug = slugOf(pathname);
+  if (slug === FINALE) return null;
   const day = slug ? dayFromSlug(slug) : undefined;
   return day && day.live ? day : null;
 }
@@ -28,7 +34,21 @@ export function HubShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const day = dayFromHubPath(pathname);
+  const finale = slugOf(pathname) === FINALE;
   const [step, setStep] = useState<LoadStep>("engine");
+  // On the last day the loader also waits for every Dissolve version to be warmed, so switching between them never stalls.
+  const warm = useFinaleWarm();
+  // And never for long: whatever the versions do, the loader goes this long after the calendar itself is ready.
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!finale || step !== "done") return;
+    const timer = window.setTimeout(() => setLate(true), 25000);
+    return () => window.clearTimeout(timer);
+  }, [finale, step]);
+  useEffect(() => {
+    const on = slugOf(pathname) === FINALE;
+    setFinale({ on, version: on ? (new URLSearchParams(window.location.search).get("v") ?? "") : "" });
+  }, [pathname]);
   // The calendar page as plain HTML (HubPage.tsx) shows the stage's progress on its way into 3D.
   useEffect(() => setPrefaceStep(step), [step]);
 
@@ -45,6 +65,7 @@ export function HubShell({ children }: { children: React.ReactNode }) {
       if (returnState().phase !== "idle") return;
       // The calendar button, from a day that is up: the long way back, through its poster.
       if (href === "/" && requestReturn()) return;
+      if (slugOf(href) === FINALE) return void window.location.assign(href);
       router.push(HUB + href.slice("/".length));
     };
     document.addEventListener("click", onClick, true);
@@ -73,7 +94,8 @@ export function HubShell({ children }: { children: React.ReactNode }) {
       event.stopPropagation();
       if (event.repeat || returnState().phase !== "idle") return;
       const to = event.key === "[" ? reachable[position - 1] : reachable[position + 1];
-      if (to) router.push(`${HUB}${daySlug(to)}/`);
+      if (to && daySlug(to) === FINALE) window.location.assign(`${HUB}${FINALE}/`);
+      else if (to) router.push(`${HUB}${daySlug(to)}/`);
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -86,7 +108,7 @@ export function HubShell({ children }: { children: React.ReactNode }) {
       <HubStage day={day} onStep={setStep} />
       {/* Only for a day: the calendar is up as plain HTML at once (HubPage.tsx), and back from a day, that day's last frame
       covers the hub coming up. */}
-      {day ? <Loader day={day} step={step} /> : null}
+      {day ? <Loader day={day} step={step} /> : finale ? <Loader day={days[29]} step={step === "done" && !warm && !late ? "shaders" : step} /> : null}
       <HeldFrame />
     </CrashScreen>
   );

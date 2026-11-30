@@ -45,7 +45,7 @@ function blocked(i: number, j: number, di: number, dj: number) {
 // A rabbit, nose to -z, about thirty-five centimetres long: a scanned white rabbit cut down to 300 triangles, its colours
 // (cream fur, pink ears and nose, dark eyes) baked into the corners in place of a texture, 4 kB in all.
 const BUNNY = "/assets/13-labyrinth/bunny/bunny";
-async function loadBunny() {
+export async function loadBunny() {
   const [info, data] = await Promise.all([fetchRetried(`${BUNNY}.json`).then((r) => r.json() as Promise<{ vertices: number; indices: number }>), fetchRetried(`${BUNNY}.bin`).then((r) => r.arrayBuffer())]);
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(data, 0, info.vertices * 3), 3));
