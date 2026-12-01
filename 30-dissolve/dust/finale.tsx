@@ -4,7 +4,7 @@ import * as THREE from "three/webgpu";
 import type { CalendarBuilt } from "../../shared/hub/spaces/calendar";
 import { finaleHook } from "../../shared/hub/spaces/calendar";
 import { finaleActions } from "../../shared/hub/hub/state";
-import { BADGE_PIECE, BODY_LAG, createSand, MESSAGE_WIDTH, PIECES, SLAB_PIECE, TITLE_PIECE } from "./sand";
+import { BADGE_PIECE, BODY_LAG, createSand, PIECES, SLAB_PIECE, TITLE_PIECE } from "./sand";
 import { burstSound, chime, crumbleSound, useHiss } from "./sound";
 
 // Dust: the hub's own calendar turned to sand. Press Turn to dust, or click a day, and a wave runs across the month from
@@ -29,7 +29,11 @@ const BADGE_HALF = 0.31;
 // everything went if it is left alone (the message gathers over the first six or so).
 const BACK = { blown: 4.5, standing: 22 };
 
-type Piece = { origin: THREE.Vector2; start: number; speed: number; reach: number; mode: 0 | 1 | 2; from: number; sounded: boolean; skip: boolean };
+// `cut`: how far a piece's front runs in sight before the rest of it, out of view, goes at once unseen, its grains left
+// parked (sand.ts); NO_CUT for a piece wholly in view, CUT_ALL for one wholly out of it.
+type Piece = { origin: THREE.Vector2; start: number; speed: number; reach: number; cut: number; mode: 0 | 1 | 2; from: number; sounded: boolean; skip: boolean };
+const NO_CUT = 1e6;
+const CUT_ALL = -1e3;
 
 export default function Dust({ built, active, onWarm }: { built: CalendarBuilt; active: boolean; onWarm: () => void }) {
   const gl = useThree((state) => state.gl) as unknown as THREE.WebGPURenderer;
@@ -63,7 +67,7 @@ export default function Dust({ built, active, onWarm }: { built: CalendarBuilt; 
   useEffect(() => {
     if (!active) return;
     const { tiles, place, title, badges, group } = built;
-    const pieces: Piece[] = Array.from({ length: PIECES }, () => ({ origin: new THREE.Vector2(), start: 0, speed: 1, reach: 1, mode: 0, from: 0, sounded: false, skip: false }));
+    const pieces: Piece[] = Array.from({ length: PIECES }, () => ({ origin: new THREE.Vector2(), start: 0, speed: 1, reach: 1, cut: NO_CUT, mode: 0, from: 0, sounded: false, skip: false }));
     const rowsA = new Float32Array(PIECES * 4);
     const rowsB = new Float32Array(PIECES * 4);
     const frames = new Float32Array(PIECES * 16);
@@ -71,8 +75,13 @@ export default function Dust({ built, active, onWarm }: { built: CalendarBuilt; 
 
     const hiss = (level: number) => hissRef.current(level);
     const unit = (k: number) => (k === TITLE_PIECE ? place.titleScale : 1);
-    const front = (piece: Piece) =>
-      piece.mode === 1 ? (s.time < piece.start ? IDLE : (s.time - piece.start) * piece.speed - RAGGED) : piece.mode === 2 ? (s.time < piece.start ? piece.from : piece.from - (s.time - piece.start) * piece.speed) : IDLE;
+    const front = (piece: Piece) => {
+      if (piece.mode === 2) return s.time < piece.start ? piece.from : piece.from - (s.time - piece.start) * piece.speed;
+      if (piece.mode === 0 || s.time < piece.start) return IDLE;
+      // Past what was in view, all the rest at once.
+      const reached = (s.time - piece.start) * piece.speed - RAGGED;
+      return reached >= piece.cut ? Math.max(reached, piece.reach) : reached;
+    };
     const gone = (piece: Piece) => piece.mode === 1 && front(piece) >= piece.reach;
     const idle = () => pieces.every((piece) => piece.mode === 0);
     const write = () => {
@@ -95,6 +104,8 @@ export default function Dust({ built, active, onWarm }: { built: CalendarBuilt; 
       matrix(TITLE_PIECE, title);
       badges.forEach((badge, b) => matrix(BADGE_PIECE + b, badge.pivot));
       matrix(SLAB_PIECE, group);
+      // Each piece's cut rides in its frame's spare corner (the first column's w, always 0 in a transform).
+      pieces.forEach((piece, k) => (frames[k * 16 + 3] = piece.cut));
     };
 
     // The nearest point of a box (centre, half sizes) to a point, and how far.
@@ -113,6 +124,45 @@ export default function Dust({ built, active, onWarm }: { built: CalendarBuilt; 
       let far = 0;
       for (const sx of [-1, 1]) for (const sy of [-1, 1]) far = Math.max(far, Math.hypot(cx + sx * hx - origin.x, cy + sy * hy - origin.y));
       piece.reach = far + RAGGED + BODY_LAG + 0.05;
+      piece.cut = NO_CUT;
+    };
+
+    // Whether any of a box (corners in an object's frame) is on screen now.
+    const seen = new THREE.Vector3();
+    const inView = (object: THREE.Object3D, cx: number, cy: number, z: number, hx: number, hy: number) => {
+      let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
+      for (const sx of [-1, 1])
+        for (const sy of [-1, 1]) {
+          seen.set(cx + sx * hx, cy + sy * hy, z).applyMatrix4(object.matrixWorld).project(camera);
+          [x0, x1, y0, y1] = [Math.min(x0, seen.x), Math.max(x1, seen.x), Math.min(y0, seen.y), Math.max(y1, seen.y)];
+        }
+      return x1 > -1.02 && x0 < 1.02 && y1 > -1.02 && y0 < 1.02;
+    };
+    // Out of view when it starts: it goes at once, unseen, its grains kept back.
+    const unseen = (piece: Piece, at: number) => {
+      piece.start = at;
+      piece.cut = CUT_ALL;
+      piece.sounded = true;
+    };
+    // The part of the slab's face in view: the screen's corners carried onto its plane, in the month's frame, and cut to
+    // the slab (with its frame). Null if none of it is.
+    const slabInView = (w: number, h: number) => {
+      const back = group.matrixWorld.clone().invert();
+      const eye = camera.position.clone().applyMatrix4(back);
+      const plane = place.slab.position.z + 0.06;
+      const slab = place.slab.position;
+      let [x0, x1, y0, y1] = [slab.x - w / 2 - 0.14, slab.x + w / 2 + 0.14, slab.y - h / 2 - 0.14, slab.y + h / 2 + 0.14];
+      let [v0, v1, u0, u1] = [Infinity, -Infinity, Infinity, -Infinity];
+      for (const sx of [-1, 1])
+        for (const sy of [-1, 1]) {
+          const way = new THREE.Vector3(sx, sy, 0.5).unproject(camera).applyMatrix4(back).sub(eye);
+          // A corner looking away from the plane: the view is open that way, so nothing is cut there.
+          if (way.z * (plane - eye.z) <= 1e-6) return { x0, x1, y0, y1 };
+          const p = eye.clone().addScaledVector(way, (plane - eye.z) / way.z);
+          [v0, v1, u0, u1] = [Math.min(v0, p.x), Math.max(v1, p.x), Math.min(u0, p.y), Math.max(u1, p.y)];
+        }
+      [x0, x1, y0, y1] = [Math.max(x0, v0), Math.min(x1, v1), Math.max(y0, u0), Math.min(y1, u1)];
+      return x0 < x1 && y0 < y1 ? { x0, x1, y0, y1 } : null;
     };
 
     // The wave from a point in the month: every tile from its edge nearest it, later the further off; then the title and
@@ -125,13 +175,18 @@ export default function Dust({ built, active, onWarm }: { built: CalendarBuilt; 
       // The slab's grains laid as it now stands, then every grain on a day given its poster's colour.
       // (Laid, drawn and painted ahead in `warm`; again here only if the month has been laid out afresh since.)
       if (sand.lay()) sand.bake(gl);
+      // The message laid out for this screen's shape, now rather than as it gathers.
+      sand.layout((camera as THREE.PerspectiveCamera).aspect < 0.9);
       const at = s.time;
       const o = new THREE.Vector2();
       let latest = 0;
+      // Only what is on screen crumbles; the rest of the month (most of it, on a phone) goes at once, unseen.
+      group.updateMatrixWorld(true);
       tiles.forEach((tile, i) => {
         const delay = nearest(source, tile.home.x, tile.home.y, TILE.w / 2, TILE.h / 2, o) / WAVE + Math.random() * 0.08;
-        latest = Math.max(latest, delay);
         set(pieces[i], o, at + delay, SPEED.tile * (0.9 + Math.random() * 0.2), 0, 0, TILE.w / 2, TILE.h / 2);
+        if (inView(group, tile.home.x, tile.home.y, 0.15, TILE.w / 2, TILE.h / 2)) latest = Math.max(latest, delay);
+        else unseen(pieces[i], at);
       });
       // The title in its own type's frame, scaled to metres.
       const k = place.titleScale;
@@ -143,17 +198,32 @@ export default function Dust({ built, active, onWarm }: { built: CalendarBuilt; 
       const hy = ((box.max.y - box.min.y) / 2) * k;
       const toTitle = nearest(local.multiplyScalar(k), cx, cy, hx, hy, o);
       set(pieces[TITLE_PIECE], o.add(new THREE.Vector2(cx, cy)), at + toTitle / WAVE + 0.5, SPEED.title, cx, cy, hx, hy);
+      if (!inView(title, cx / k, cy / k, 0, hx / k, hy / k)) unseen(pieces[TITLE_PIECE], at);
       badges.forEach((badge, b) => {
         const piece = pieces[BADGE_PIECE + b];
         piece.skip = !place.badgeGroup.visible;
         if (piece.skip) return;
         const d = nearest(source, badge.pivot.position.x, badge.pivot.position.y, BADGE_HALF, BADGE_HALF, o);
         set(piece, o, at + d / WAVE + 0.5 + b * 0.15, SPEED.badge, 0, 0, BADGE_HALF, BADGE_HALF);
+        if (!inView(badge.pivot, 0, 0, 0, BADGE_HALF, BADGE_HALF)) unseen(piece, at);
       });
       const { x: w, y: h } = place.slabSpan.value;
       const slab = place.slab.position;
-      nearest(source, slab.x, slab.y, w / 2, h / 2, o);
-      set(pieces[SLAB_PIECE], o.add(new THREE.Vector2(slab.x, slab.y)), at + latest + 1.0, SPEED.slab, slab.x, slab.y, w / 2 + 0.14, h / 2 + 0.14);
+      const shown = slabInView(w, h);
+      const slabPiece = pieces[SLAB_PIECE];
+      if (shown) {
+        // From the point of what is in view nearest where it started, across that much of it, then the rest unseen.
+        const mid = { x: (shown.x0 + shown.x1) / 2, y: (shown.y0 + shown.y1) / 2, hx: (shown.x1 - shown.x0) / 2, hy: (shown.y1 - shown.y0) / 2 };
+        nearest(source, mid.x, mid.y, mid.hx, mid.hy, o);
+        o.add(new THREE.Vector2(mid.x, mid.y));
+        set(slabPiece, o, at + latest + 1.0, SPEED.slab, slab.x, slab.y, w / 2 + 0.14, h / 2 + 0.14);
+        let far = 0;
+        for (const x of [shown.x0, shown.x1]) for (const y of [shown.y0, shown.y1]) far = Math.max(far, Math.hypot(x - o.x, y - o.y));
+        if (far + RAGGED + 0.1 < slabPiece.reach) slabPiece.cut = far + RAGGED + 0.1;
+      } else {
+        set(slabPiece, o.set(slab.x, slab.y), at, SPEED.slab, slab.x, slab.y, w / 2 + 0.14, h / 2 + 0.14);
+        unseen(slabPiece, at);
+      }
       s.goneAt = -1;
       s.gust = 1;
       unburst();
@@ -171,7 +241,8 @@ export default function Dust({ built, active, onWarm }: { built: CalendarBuilt; 
           piece.mode = 0;
           return;
         }
-        piece.from = Math.min(front(piece), piece.reach);
+        // What went unseen stands again at once, out of sight; what was seen comes back as it went.
+        piece.from = Math.min(front(piece), piece.reach, piece.cut);
         const delay = k === SLAB_PIECE ? 0.3 : k >= TITLE_PIECE ? 0.9 : 1.3 + (piece.start - pieces[0].start) * 0.6;
         piece.start = at + delay;
         piece.speed *= 1.25;
@@ -319,10 +390,11 @@ export default function Dust({ built, active, onWarm }: { built: CalendarBuilt; 
         s.frameInverse.copy(s.frame).invert();
         sand.u.frame.value.copy(s.frame);
         sand.u.toFrame.value.copy(s.frameInverse);
-        // Its widest line across about three quarters of the view, whatever the words (nearly all of a narrow portrait one),
-        // measured once.
+        // Its widest line across 85% of the view, whatever the words, unless that would make it taller than 60% of the
+        // view; measured once.
         const across = 2 * away * Math.tan(THREE.MathUtils.degToRad(eye.fov / 2)) * eye.aspect;
-        s.messageScale = THREE.MathUtils.clamp(((eye.aspect < 1 ? 0.92 : 0.75) * across) / (2 * sand.messageHalf.x), 0.3, 4);
+        const high = across / eye.aspect;
+        s.messageScale = THREE.MathUtils.clamp(Math.min((0.85 * across) / (2 * sand.messageHalf.x), (0.6 * high) / (2 * sand.messageHalf.y)), 0.2, 6);
         sand.u.messageScale.value = s.messageScale;
       }
       const target = s.goneAt >= 0 ? THREE.MathUtils.clamp((t - s.goneAt - 0.8) / 5, 0, 1) : 0;
@@ -369,7 +441,7 @@ export default function Dust({ built, active, onWarm }: { built: CalendarBuilt; 
       // Round the slab while it goes, round the message once it gathers.
       if (s.goneAt >= 0) sand.u.air.value.setFromMatrixPosition(s.frame);
       else group.localToWorld(sand.u.air.value.copy(place.slab.position).setZ(0.8));
-      sand.u.airRadii.value.set(Math.max(w * 0.7, MESSAGE_WIDTH * s.messageScale * 0.62), h * 0.72, 4.2);
+      sand.u.airRadii.value.set(Math.max(w * 0.7, sand.messageHalf.x * s.messageScale * 1.25), h * 0.72, 4.2);
       sand.u.toMonth.value.copy(group.matrixWorld).invert();
       // The wind, its gust stronger for a while after the wave sets off.
       s.gust = Math.max(0, s.gust - delta / 6);

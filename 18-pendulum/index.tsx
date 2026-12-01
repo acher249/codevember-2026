@@ -88,6 +88,8 @@ function Scene() {
   }, [paint, spilt, gl]);
   // The save, once the whole studio is up and drawing behind the loader: its first press then costs no more than any.
   const savePrepared = useRef(false);
+  // The paint colour last turned into linear light: worked out when it changes, not parsed from its string every frame.
+  const colourSet = useRef("");
 
   // Another vessel comes full.
   const lastVessel = useRef(vessel);
@@ -234,7 +236,10 @@ function Scene() {
     const spinTo = vessel === "can" ? 0 : -spinSpeed * Math.PI * 2 * 1.2;
     pendulum.spin += (spinTo - pendulum.spin) * toward;
     pendulum.canvasSpin += (-turntable * Math.PI * 2 * 0.4 - pendulum.canvasSpin) * toward;
-    paint.u.colour.value.set(paintColour).convertSRGBToLinear();
+    if (colourSet.current !== paintColour) {
+      colourSet.current = paintColour;
+      paint.u.colour.value.set(paintColour).convertSRGBToLinear();
+    }
     spilt.u.yieldStep.value = paint.u.yieldStep.value;
     spilt.u.mobility.value = paint.u.mobility.value;
     spilt.u.drying.value = DRYING / (60 * (startTier === "low" ? 1 : 2));

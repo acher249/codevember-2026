@@ -53,6 +53,10 @@ const STORE_KEY = "codevember-sound";
 // Room enough that a burst of grainy one-shots, like peels, is not cut off halfway.
 const MAX_VOICES = 96;
 const MIN_GAP = 0.025;
+const LEVEL = 0.8;
+// Leaving the page, and coming back to it: how long the master takes to die away and to rise again, in seconds.
+const FADE_OUT = 0.2;
+const FADE_IN = 0.35;
 
 type NoiseColour = "white" | "pink" | "brown";
 
@@ -117,25 +121,93 @@ class SoundEngine {
     const idle = (window as unknown as { requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => void }).requestIdleCallback;
     if (idle) idle(prepare, { timeout: 2000 });
     else window.setTimeout(prepare, 500);
-    document.addEventListener("visibilitychange", () => {
-      if (!this.context) return;
-      if (document.hidden) {
-        void this.context.suspend();
-        this.musicElement?.pause();
-      } else {
-        void this.context.resume();
-        this.startMusic();
-      }
+    // Another tab, another app, the page closed or put away in the back-forward cache: everything fades out together and
+    // only then is the context put to sleep, and fades back in once it is awake again. Stopped short, with the master up,
+    // every sound was cut off mid-wave, and that crackled.
+    document.addEventListener("visibilitychange", () => (document.hidden ? this.leave() : this.return()));
+    window.addEventListener("pagehide", () => this.leave());
+    window.addEventListener("pageshow", (event) => {
+      if (event.persisted && !document.hidden) this.return();
     });
   }
 
   private woken = false;
+  // Set while the page cannot be seen: nothing new is started, and the master is held at silence.
+  private away = false;
+  // Counts every leaving and return, so that a fade or a sleep asked for by one is dropped once the next has come.
+  private turn = 0;
+
+  // The master's level to the audio clock, from wherever it is now, even partway through another glide.
+  private glide(to: number, seconds: number) {
+    const context = this.context;
+    if (!context || !this.master) return;
+    const gain = this.master.gain;
+    const now = context.currentTime;
+    if (gain.cancelAndHoldAtTime) gain.cancelAndHoldAtTime(now);
+    else {
+      gain.cancelScheduledValues(now);
+      gain.setValueAtTime(gain.value, now);
+    }
+    gain.linearRampToValueAtTime(to, now + seconds);
+  }
+
+  private leave() {
+    if (this.away) return;
+    this.away = true;
+    const turn = ++this.turn;
+    const context = this.context;
+    if (!context || !this.master) return;
+    // Already asleep, as iOS leaves it after an interruption: silence at once, which no one hears, so that it still rises
+    // from nothing when it wakes. Not yet pressed at all: left as it is, for the first press to start it at full.
+    if (context.state !== "running") {
+      if (this.woken) {
+        this.master.gain.cancelScheduledValues(0);
+        this.master.gain.value = 0;
+      }
+      return;
+    }
+    this.glide(0, FADE_OUT);
+    // A little after the fade has run out on the audio clock. A hidden tab's timers may run late, which only means it
+    // sleeps a little later, already silent.
+    window.setTimeout(
+      () => {
+        if (turn !== this.turn) return;
+        this.musicElement?.pause();
+        void context.suspend();
+      },
+      (FADE_OUT + 0.06) * 1000
+    );
+  }
+
+  private return() {
+    if (!this.away) return;
+    this.away = false;
+    this.turn++;
+    this.rise();
+  }
+
+  // Wakes the context, if it was ever woken by a press, and brings the master up from silence once it is running.
+  private rise() {
+    const context = this.context;
+    if (!context || !this.woken || this.away) return;
+    const turn = this.turn;
+    void context
+      .resume()
+      .then(() => {
+        if (turn !== this.turn || this.away) return;
+        this.glide(this.muted ? 0 : LEVEL, FADE_IN);
+        this.startMusic();
+      })
+      .catch(() => {
+        // Refused, as iOS does after a call until it is pressed again. The next press tries again.
+      });
+  }
 
   private wake() {
     if (this.woken && this.context) {
       this.prime();
       // Not only "suspended": iOS also has "interrupted", after a call or a trip to the home screen.
-      if (this.context.state !== "running" && !document.hidden) void this.context.resume();
+      if (this.context.state !== "running" && !document.hidden) this.rise();
       // Any press is another chance, if the browser refused to start the music earlier.
       this.startMusic();
       return;
@@ -164,7 +236,7 @@ class SoundEngine {
     this.context = new Context();
     this.context.onstatechange = () => this.changedState();
     this.master = this.context.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.8;
+    this.master.gain.value = this.muted ? 0 : LEVEL;
     // A gentle limiter, so that a pile of impacts at once never clips.
     const limiter = this.context.createDynamicsCompressor();
     limiter.threshold.value = -14;
@@ -220,7 +292,7 @@ class SoundEngine {
 
   private startMusic() {
     const wanted = this.wantedMusic;
-    if (!wanted || !this.context || !this.master || this.muted || document.hidden) return;
+    if (!wanted || !this.context || !this.master || this.muted || this.away || document.hidden) return;
     const url = new URL(wanted.urls[wanted.at], window.location.href).href;
     if (this.missingMusic.has(url)) return;
     const element = this.element();
@@ -266,7 +338,7 @@ class SoundEngine {
   sample(url: string, gain = 1) {
     void this.decode(url).then((buffer) => {
       const context = this.context;
-      if (!buffer || !context || context.state !== "running" || this.muted || !this.master) return;
+      if (!buffer || !context || context.state !== "running" || this.muted || this.away || !this.master) return;
       const source = context.createBufferSource();
       source.buffer = buffer;
       const level = context.createGain();
@@ -341,7 +413,8 @@ class SoundEngine {
     } catch {
       // Not remembered between visits, which is fine.
     }
-    if (this.context && this.master) this.master.gain.setTargetAtTime(muted ? 0 : 0.8, this.context.currentTime, 0.05);
+    // While away the master stays silent; coming back brings it up to whatever this has chosen.
+    if (this.context && this.master && !this.away) this.master.gain.setTargetAtTime(muted ? 0 : LEVEL, this.context.currentTime, 0.05);
     if (muted) this.musicElement?.pause();
     else this.startMusic();
     for (const listener of this.listeners) listener();
@@ -449,14 +522,14 @@ class SoundEngine {
   // when to start it. Quietly does nothing until audio has been woken by a press, while muted, or if too much is sounding.
   custom(make: (context: AudioContext, out: AudioNode, at: number) => void) {
     const context = this.context;
-    if (!context || context.state !== "running" || this.muted || this.voices > MAX_VOICES || !this.master) return;
+    if (!context || context.state !== "running" || this.muted || this.away || this.voices > MAX_VOICES || !this.master) return;
     make(context, this.master, context.currentTime + 0.002);
   }
 
   // Fire a one-shot. Quietly does nothing until audio has been woken by a press, or if too much is sounding.
   play(name: ShotName, options: ShotOptions = {}) {
     const context = this.context;
-    if (!context || context.state !== "running" || this.muted || this.voices > MAX_VOICES) return;
+    if (!context || context.state !== "running" || this.muted || this.away || this.voices > MAX_VOICES) return;
     const now = context.currentTime;
     if (now - (this.lastShot.get(name) ?? -1) < Math.max(MIN_GAP, options.gap ?? 0)) return;
     this.lastShot.set(name, now);

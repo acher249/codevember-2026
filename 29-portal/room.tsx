@@ -58,6 +58,10 @@ import { FLAG_ROW, ROOMS, type Box, type Kind, type Room, type RoomName } from "
 // each room's light. Every room's boxes are merged into one mesh per material, so a room is a handful of draws.
 
 const ROOT = "/assets/29-portal";
+// A touch screen takes every scan at 1k, made offline (portal/1k): sixteen 2k maps with their mips are some 350 MB of a
+// phone tab's memory, and 42 MB to download. Shrinking them on a canvas at load still decoded each at 2k first, a spike
+// in-app browsers on phones did not survive.
+const sized = (file: string) => (isTouch() && file.includes("_2k.") ? file.replace(`${ROOT}/`, `${ROOT}/1k/`).replace("_2k.", "_1k.") : file);
 const FILES = {
   concrete: `${ROOT}/dirty_concrete_diff_2k.jpg`,
   concreteNormal: `${ROOT}/dirty_concrete_nor_gl_2k.jpg`,
@@ -82,7 +86,7 @@ const FILES = {
 type Textures = Record<keyof typeof FILES, THREE.Texture>;
 const COLOUR = new Set(["concrete", "paving", "oak", "brick", "granite", "sandstone", "sand", "moss", "bark"]);
 
-// A touch screen takes every scan at 1k: sixteen 2k maps with their mips are some 350 MB of a phone tab's memory.
+// Anything still over 1k on a touch screen is shrunk at load (none is, now the 1k files exist).
 const LIGHT_SIZE = 1024;
 const lighter = (t: THREE.Texture) => {
   const image = t.image as HTMLImageElement | undefined;
@@ -97,7 +101,7 @@ const lighter = (t: THREE.Texture) => {
 function useTextures(): Textures {
   const gl = useThree((s) => s.gl);
   const keys = Object.keys(FILES) as (keyof typeof FILES)[];
-  const loaded = suspendRetried(() => Promise.all(keys.map((k) => loadRetried(new THREE.TextureLoader(), FILES[k]))), ["portal-rooms", ...keys.map((k) => FILES[k])]);
+  const loaded = suspendRetried(() => Promise.all(keys.map((k) => loadRetried(new THREE.TextureLoader(), sized(FILES[k])))), ["portal-rooms", ...keys.map((k) => sized(FILES[k]))]);
   return useMemo(() => {
     const out = {} as Textures;
     keys.forEach((k, i) => {
@@ -869,7 +873,8 @@ export function Rooms({ name }: { name: RoomName }) {
 
     const sun = new THREE.DirectionalLight(0xffffff, 1);
     sun.castShadow = true;
-    sun.shadow.mapSize.set(2048, 2048);
+    // A phone's sun shadow at 1k: the map is drawn only when a room comes up, but its memory is held all visit.
+    sun.shadow.mapSize.setScalar(isTouch() ? 1024 : 2048);
     sun.shadow.bias = -0.00025;
     sun.shadow.normalBias = 0.012;
     // Nothing that casts a shadow moves far (leaves stir a little about where they are): the map is drawn when a room

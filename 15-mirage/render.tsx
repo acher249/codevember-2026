@@ -343,8 +343,19 @@ export function Dunes({ desert, fine, inner }: { desert: Desert; fine: boolean; 
     // Close together near the middle and far apart toward the horizon.
     const warp = (v: number) => 6 * v + 194 * Math.pow(v, 5);
     for (let k = 0; k < position.count; k++) position.setXYZ(k, warp(position.getX(k)), 0, warp(position.getZ(k)));
+    // Every pixel inside the patch is discarded below, so a square whose four corners all lie inside it (by a millimetre,
+    // clear of rounding) can only ever be discarded: leave those squares out, and their vertices and fragments are never
+    // worked. The squares the patch's edge crosses stay, and the discard cuts them exactly as before.
+    const index = g.index!.array;
+    const inside = (k: number) => Math.max(Math.abs(position.getX(k)), Math.abs(position.getZ(k))) < inner - 0.001;
+    const kept: number[] = [];
+    for (let k = 0; k < index.length; k += 6) {
+      const square = [index[k], index[k + 1], index[k + 2], index[k + 3], index[k + 4], index[k + 5]];
+      if (!square.every(inside)) kept.push(...square);
+    }
+    g.setIndex(kept);
     return g;
-  }, [fine]);
+  }, [fine, inner]);
   const material = useMemo(() => {
     const m = new THREE.MeshBasicNodeMaterial({ fog: false });
     m.positionNode = vec3(positionLocal.x, homeNode(positionLocal.xz), positionLocal.z) as any;
@@ -387,19 +398,23 @@ export function Mirage({ bend }: { bend: Bend }) {
       fog: false
     });
     const look = Fn(() => {
-      const d = normalize(positionWorld.sub(cameraPosition)) as any;
-      const e = d.y as any;
-      const around = d.x.atan(d.z) as any;
+      // Declared here, ahead of the branch below, as both sides of it read them.
+      const d = normalize(positionWorld.sub(cameraPosition)).toVar() as any;
+      const e = d.y.toVar() as any;
+      const around = d.x.atan(d.z).toVar() as any;
       // How strongly the air bends here: fully over the desert outside the patch, coming in over the first metres past the
       // wall's foot, and gone a little above the horizon.
-      const wall = length(positionWorld.sub(cameraPosition)) as any;
+      const wall = length(positionWorld.sub(cameraPosition)).toVar() as any;
       const floor = e.lessThan(0).select(cameraPosition.y.div(max(e.negate(), float(1e-4))), float(1e4)) as any;
       const s = smoothstep(wall, wall.add(2.5), floor)
         .mul(float(1).sub(smoothstep(0.015, 0.06, e)))
-        .mul(float(1).sub(world.stars.mul(0.5))) as any;
-      const line = float(-0.012).add(sin(around.mul(5).add(time.mul(0.3))).mul(0.003)) as any;
+        .mul(float(1).sub(world.stars.mul(0.5)))
+        .toVar() as any;
+      const line = float(-0.012)
+        .add(sin(around.mul(5).add(time.mul(0.3))).mul(0.003))
+        .toVar() as any;
       // How far below the horizon: the effects built round the horizon give way to their own kind lower down.
-      const low = smoothstep(0.03, 0.12, line.sub(e)) as any;
+      const low = smoothstep(0.03, 0.12, line.sub(e)).toVar() as any;
       let rise: any = e;
       let turn: any = around;
       let bright: any = float(1);
@@ -424,7 +439,7 @@ export function Mirage({ bend }: { bend: Bend }) {
             .sub(time.mul(2.2))
             .add(sin(around.mul(14).add(time.mul(0.6))).mul(2.5))
         ).mul(0.0055) as any;
-        const below = e.lessThan(line) as any;
+        const below = e.lessThan(line).toVar() as any;
         const near = below.select(line.mul(2).sub(e).add(swell), e.add(swell.mul(0.3))).add(flow.mul(0.008)) as any;
         rise = mix(e, mix(near, e.add(swell.mul(0.3)).add(flow.mul(0.004)), low), s);
         turn = around.add(
@@ -468,30 +483,36 @@ export function Mirage({ bend }: { bend: Bend }) {
             .mul(s)
         );
       }
-      // Bent, the ray goes on from the eye out over the dunes until it passes under them, or past their end.
-      const flat = sqrt(max(float(1).sub(rise.mul(rise)), float(0))) as any;
-      const ray = vec3(turn.sin().mul(flat), rise, turn.cos().mul(flat)) as any;
-      const colour = skyColour(ray).toVar();
-      // In long strides, then one step back along the last stride to where it crossed under the dunes; nothing to do
-      // where the air is not bending.
-      const t = wall.mul(0.98).toVar();
-      const before = t.toVar();
-      const above = float(1).toVar();
-      If(s.greaterThan(0.002), () => {
-        Loop(24, () => {
-          const q = cameraPosition.add(ray.mul(t)) as any;
-          const h = q.y.sub(homeNode(q.xz)) as any;
-          If(h.lessThan(0), () => {
-            const hit = before.add(t.sub(before).mul(above.div(max(above.sub(h), float(1e-5))))) as any;
-            colour.assign(duneColour(cameraPosition.add(ray.mul(hit)).xz, hit, ray, 6));
-            Break();
+      // Bent, the ray goes on from the eye out over the dunes until it passes under them, or past their end. Only where the
+      // air bends at all: elsewhere the band is fully clear (its opacity is exactly 0), so whatever colour it worked out
+      // there never reached the screen, yet the sky's cloud noise and the bending's own noise ran on every pixel of it,
+      // most of the sky and the far dunes.
+      const colour = vec3(0).toVar();
+      If(s.greaterThan(0), () => {
+        const flat = sqrt(max(float(1).sub(rise.mul(rise)), float(0))) as any;
+        const ray = vec3(turn.sin().mul(flat), rise, turn.cos().mul(flat)).toVar() as any;
+        colour.assign(skyColour(ray));
+        // In long strides, then one step back along the last stride to where it crossed under the dunes; nothing to do
+        // where the air is hardly bending.
+        const t = wall.mul(0.98).toVar();
+        const before = t.toVar();
+        const above = float(1).toVar();
+        If(s.greaterThan(0.002), () => {
+          Loop(24, () => {
+            const q = cameraPosition.add(ray.mul(t)) as any;
+            const h = q.y.sub(homeNode(q.xz)) as any;
+            If(h.lessThan(0), () => {
+              const hit = before.add(t.sub(before).mul(above.div(max(above.sub(h), float(1e-5))))) as any;
+              colour.assign(duneColour(cameraPosition.add(ray.mul(hit)).xz, hit, ray, 6));
+              Break();
+            });
+            If(t.greaterThan(200), () => {
+              Break();
+            });
+            before.assign(t);
+            above.assign(h);
+            t.mulAssign(1.18);
           });
-          If(t.greaterThan(200), () => {
-            Break();
-          });
-          before.assign(t);
-          above.assign(h);
-          t.mulAssign(1.18);
         });
       });
       let out: any = colour.mul(bright);
@@ -615,44 +636,49 @@ export function Grains({ desert, perColumn }: { desert: Desert; perColumn: numbe
             const { seed, p } = grainSpot(desert, perColumn, grain);
             // Grains only a pixel or two across cost several times their size to draw and are lost in the sand's own
             // fine grain, so far off only a third of them are drawn, all of them from four pixels across.
-            const thin = hash(seed.add(0.77)).lessThan(mix(float(0.34), float(1), smoothstep(1.5, 4, big))) as any;
+            const thin = hash(seed.add(0.77))
+              .lessThan(mix(float(0.34), float(1), smoothstep(1.5, 4, big)))
+              .toVar() as any;
             listing.keep(grain, thin);
-            const ripple = rippleAt(p) as any;
-            const ground = sandBetween(desert, p)
-              .x.add(ripple.x.mul(t.w))
-              .add(size * 0.25) as any;
-            // Its colour: its column's colour, made a little lighter or darker for this grain, or very much so for the
-            // odd dark grain or bright fleck of quartz.
-            const pick = hash(seed.add(0.91)) as any;
-            const fleck = pick.greaterThan(0.975) as any;
-            const own = fleck.select(
-              (world.fleck as any).div((max as any)(world.sand, vec3(0.05))).mul(0.8),
-              vec3(pick.lessThan(0.05).select(float(0.68), hash(seed.add(0.13)).mul(0.36).add(0.82)))
-            ) as any;
-            // How much a grain differs from the sand round it, fading out where it is smaller than a pixel.
-            const distance = length(vec3(p.x, c.x, p.y).sub(eye)) as any;
-            const seen = smoothstep(0.5, 1.4, float(size).div(distance.mul(world.pixel))) as any;
-            // A glint, off a facet of its own turned a little from the sand's slope.
-            const facet = normalize(
-              l.yzw.add(
-                vec3(hash(seed.add(3.7)), hash(seed.add(5.3)), hash(seed.add(8.9)))
-                  .sub(0.5)
-                  .mul(1.4)
-              )
-            ) as any;
-            const toEye = normalize(eye.sub(vec3(p.x, c.x, p.y))) as any;
-            const glint = pow(max(dot(reflect(world.toSun.negate(), facet), toEye), float(0)), float(120))
-              .mul(fleck.select(float(10), float(0.6)))
-              .mul(l.x)
-              .mul(seen)
-              .mul(float(1).sub(c.z.mul(0.7))) as any;
-            const fresh = (world.water as any).add(world.fleck).mul(c.w.mul(0.08)) as any;
-            const tone = t.xyz.mul(rippleShade(ripple.y, l.yzw, l.x, t.w, distance)) as any;
-            const colour = tone
-              .mul(mix(vec3(1), own, seen))
-              .add(world.sun.mul(world.power).mul(glint))
-              .add(fresh) as any;
-            looks.element(grain).assign(vec4(ground, colour));
+            // A grain left off the list is never drawn, so its look is never read: work it out only for the listed ones.
+            If(listing.listed ? thin : bool(true), () => {
+              const ripple = rippleAt(p) as any;
+              const ground = sandBetween(desert, p)
+                .x.add(ripple.x.mul(t.w))
+                .add(size * 0.25) as any;
+              // Its colour: its column's colour, made a little lighter or darker for this grain, or very much so for the
+              // odd dark grain or bright fleck of quartz.
+              const pick = hash(seed.add(0.91)) as any;
+              const fleck = pick.greaterThan(0.975) as any;
+              const own = fleck.select(
+                (world.fleck as any).div((max as any)(world.sand, vec3(0.05))).mul(0.8),
+                vec3(pick.lessThan(0.05).select(float(0.68), hash(seed.add(0.13)).mul(0.36).add(0.82)))
+              ) as any;
+              // How much a grain differs from the sand round it, fading out where it is smaller than a pixel.
+              const distance = length(vec3(p.x, c.x, p.y).sub(eye)) as any;
+              const seen = smoothstep(0.5, 1.4, float(size).div(distance.mul(world.pixel))) as any;
+              // A glint, off a facet of its own turned a little from the sand's slope.
+              const facet = normalize(
+                l.yzw.add(
+                  vec3(hash(seed.add(3.7)), hash(seed.add(5.3)), hash(seed.add(8.9)))
+                    .sub(0.5)
+                    .mul(1.4)
+                )
+              ) as any;
+              const toEye = normalize(eye.sub(vec3(p.x, c.x, p.y))) as any;
+              const glint = pow(max(dot(reflect(world.toSun.negate(), facet), toEye), float(0)), float(120))
+                .mul(fleck.select(float(10), float(0.6)))
+                .mul(l.x)
+                .mul(seen)
+                .mul(float(1).sub(c.z.mul(0.7))) as any;
+              const fresh = (world.water as any).add(world.fleck).mul(c.w.mul(0.08)) as any;
+              const tone = t.xyz.mul(rippleShade(ripple.y, l.yzw, l.x, t.w, distance)) as any;
+              const colour = tone
+                .mul(mix(vec3(1), own, seen))
+                .add(world.sun.mul(world.power).mul(glint))
+                .add(fresh) as any;
+              looks.element(grain).assign(vec4(ground, colour));
+            });
           });
         });
       })().compute(N * N),

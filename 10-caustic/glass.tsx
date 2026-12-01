@@ -85,7 +85,10 @@ function footprint(geometry: THREE.BufferGeometry, circles: number): Blob[] {
   const lo = Math.min(...along);
   const span = Math.max(...along) - lo || 1;
   return Array.from({ length: circles }, (_, k) => {
-    const inside = along.map((t, i) => [t, i]).filter(([t]) => Math.min(circles - 1, Math.floor(((t - lo) / span) * circles)) === k).map(([, i]) => i);
+    const inside = along
+      .map((t, i) => [t, i])
+      .filter(([t]) => Math.min(circles - 1, Math.floor(((t - lo) / span) * circles)) === k)
+      .map(([, i]) => i);
     if (!inside.length) return { x: mx, z: mz, r: 0 };
     const cx = inside.reduce((a, i) => a + xs[i], 0) / inside.length;
     const cz = inside.reduce((a, i) => a + zs[i], 0) / inside.length;
@@ -166,8 +169,15 @@ export function Glass({ kind, colourway = "mixed", active }: { kind: GlassKind; 
         "color"
       ),
       velocity: set.map(() => new THREE.Vector2()),
-      // Where each piece was when the light was last worked out.
+      // Where each piece was, and how it was turned, when the light was last worked out.
       was: set.map(() => new THREE.Vector2(Infinity, Infinity)),
+      wasTurn: set.map(() => Infinity),
+      // Resting: where each piece was when the table last moved a millimetre, and how long since. Pieces against each
+      // other are pulled together and pushed apart every frame and would jitter a fraction of a millimetre for ever; once
+      // none has strayed a millimetre in a while the table sleeps, perfectly still, until a piece is picked up.
+      calmFrom: spots.map((spot) => new THREE.Vector2(spot.x, spot.z)),
+      calm: 0,
+      asleep: false,
       held: -1,
       under: 0,
       goal: new THREE.Vector2(),
@@ -186,9 +196,13 @@ export function Glass({ kind, colourway = "mixed", active }: { kind: GlassKind; 
       s.copy(u.home[i]);
       u.velocity[i].set(0, 0);
       u.was[i].set(Infinity, Infinity);
+      u.wasTurn[i] = Infinity;
+      u.calmFrom[i].set(s.x, s.z);
       (u.shape.array[i] as THREE.Vector4).x = i * 1.3 + 0.4;
       meshes.current[i]?.quaternion.identity();
     });
+    u.calm = 0;
+    u.asleep = false;
     u.held = -1;
     field.centre.value.set(0, 0);
     field.size.value = 3.6;
@@ -224,7 +238,11 @@ export function Glass({ kind, colourway = "mixed", active }: { kind: GlassKind; 
         const ax = vec3(turn.cos(), 0, turn.sin()) as any;
         const az = vec3(turn.sin().negate(), 0, turn.cos()) as any;
         const toLocal = (v: any) => vec3(dot(v, ax), v.y, dot(v, az));
-        const toWorld = (v: any) => ax.mul(v.x).add(vec3(0, v.y, 0)).add(az.mul(v.z));
+        const toWorld = (v: any) =>
+          ax
+            .mul(v.x)
+            .add(vec3(0, v.y, 0))
+            .add(az.mul(v.z));
         const half = size.mul(0.5) as any;
         const ol = toLocal(o.sub(centre)) as any;
         const dl0 = toLocal(d) as any;
@@ -244,7 +262,10 @@ export function Glass({ kind, colourway = "mixed", active }: { kind: GlassKind; 
         const done = float(0).toVar() as any;
         Loop({ start: 0, end: 3, type: "int", name: "bounce" } as any, () => {
           If(done.lessThan(0.5), () => {
-            const steps = sign(dl).mul(half).sub(pl).div(dl.add(sign(dl).mul(1e-6)).add(1e-7)) as any;
+            const steps = sign(dl)
+              .mul(half)
+              .sub(pl)
+              .div(dl.add(sign(dl).mul(1e-6)).add(1e-7)) as any;
             const tExit = min(steps.x, min(steps.y, steps.z)) as any;
             const outward = sign(dl).mul((step as any)(steps, vec3(tExit, tExit, tExit))) as any;
             pl.assign(pl.add(dl.mul(tExit)));
@@ -367,15 +388,19 @@ export function Glass({ kind, colourway = "mixed", active }: { kind: GlassKind; 
     stir();
   }, [colourway, set, u, looks]);
 
+  const probe = useMemo(() => ({ sphere: new THREE.Sphere(), hit: new THREE.Vector3() }), []);
   useSlide({
     pick: (ray) => {
       if (!active) return null;
       let found: { distance: number; point: THREE.Vector3; index: number } | null = null;
+      // Picking runs on every move of the pointer: one sphere and point are reused, and only the nearest hit kept.
+      const { sphere, hit } = probe;
       (u.at.array as THREE.Vector4[]).forEach((s, index) => {
         const tall = set[index].tall ?? 0;
-        const bound = kind === "columns" ? Math.max(s.w, tall / 2) * 1.1 : kind === "blocks" ? s.w * 0.8 : kind === "monkeys" ? s.w * 1.3 : s.w * 1.1;
-        const point = ray.intersectSphere(new THREE.Sphere(new THREE.Vector3(s.x, kind === "columns" ? tall / 2 : Math.max(s.y, s.w * 0.4), s.z), bound), new THREE.Vector3());
-        if (point && (!found || point.distanceTo(ray.origin) < found.distance)) found = { distance: point.distanceTo(ray.origin), point, index };
+        sphere.radius = kind === "columns" ? Math.max(s.w, tall / 2) * 1.1 : kind === "blocks" ? s.w * 0.8 : kind === "monkeys" ? s.w * 1.3 : s.w * 1.1;
+        sphere.center.set(s.x, kind === "columns" ? tall / 2 : Math.max(s.y, s.w * 0.4), s.z);
+        const point = ray.intersectSphere(sphere, hit);
+        if (point && (!found || point.distanceTo(ray.origin) < found.distance)) found = { distance: point.distanceTo(ray.origin), point: point.clone(), index };
       });
       // Picking also runs on hover, so it only notes which piece is under the pointer; a press picks it up.
       if (found) u.under = (found as { index: number }).index;
@@ -384,6 +409,8 @@ export function Glass({ kind, colourway = "mixed", active }: { kind: GlassKind; 
     height: () => (kind === "columns" ? (set[u.under].tall ?? 0.2) / 2 : Math.max(rest(kind, set[u.under]), set[u.under].size * 0.4)),
     onGrab: (point) => {
       u.held = u.under;
+      u.asleep = false;
+      u.calm = 0;
       const s = u.at.array[u.held] as THREE.Vector4;
       u.offset.set(s.x - point.x, s.z - point.z);
       u.goal.set(s.x, s.z);
@@ -397,6 +424,7 @@ export function Glass({ kind, colourway = "mixed", active }: { kind: GlassKind; 
   });
 
   const settled = useRef(0);
+  const scratch = useMemo(() => ({ spot: [0, 0], axis: new THREE.Vector3() }), []);
   useFrame((_, delta) => {
     if (!active) {
       if (!warming) return;
@@ -406,8 +434,13 @@ export function Glass({ kind, colourway = "mixed", active }: { kind: GlassKind; 
       if (settled.current >= 40) setWarming(false);
       return;
     }
-    const dt = Math.min(delta, 1 / 30);
     const pieces = u.at.array as THREE.Vector4[];
+    // Asleep, nothing moves, so the light and the shadows drawn last are still right and nothing is drawn again.
+    if (u.asleep) {
+      stillness.frames += 1;
+      return;
+    }
+    const dt = Math.min(delta, 1 / 30);
     const drag = rolls(kind) ? 0.9 : 4;
     u.knock -= dt;
     for (let i = 0; i < pieces.length; i++) {
@@ -429,12 +462,15 @@ export function Glass({ kind, colourway = "mixed", active }: { kind: GlassKind; 
         s.z += v.y * dt;
       }
     }
-    // Where a circle of a footprint lies on the table: turned with its piece, about the piece's middle.
+    // Where a circle of a footprint lies on the table: turned with its piece, about the piece's middle. Written into
+    // `spot` rather than returned, so the hundreds of pairs checked each frame make no garbage.
+    const spot = scratch.spot;
     const turned = (blob: Blob, index: number, at: THREE.Vector4) => {
       const turn = rolls(kind) ? 0 : -(u.shape.array[index] as THREE.Vector4).x;
       const c = Math.cos(turn);
       const sn = Math.sin(turn);
-      return [at.x + blob.x * c + blob.z * sn, at.z - blob.x * sn + blob.z * c];
+      spot[0] = at.x + blob.x * c + blob.z * sn;
+      spot[1] = at.z - blob.x * sn + blob.z * c;
     };
     // Knocks between pieces, mass going as the cube of size. The one in hand is immovable.
     for (let i = 0; i < pieces.length; i++) {
@@ -446,9 +482,13 @@ export function Glass({ kind, colourway = "mixed", active }: { kind: GlassKind; 
         let nx = 0;
         let nz = 0;
         for (const ba of looks.blobs[i]) {
-          const [ax, az] = turned(ba, i, a);
+          turned(ba, i, a);
+          const ax = spot[0];
+          const az = spot[1];
           for (const bb of looks.blobs[j]) {
-            const [bx, bz] = turned(bb, j, b);
+            turned(bb, j, b);
+            const bx = spot[0];
+            const bz = spot[1];
             const gap = Math.hypot(bx - ax, bz - az);
             const into = ba.r + bb.r - gap;
             if (into > push && gap > 1e-6) {
@@ -480,30 +520,52 @@ export function Glass({ kind, colourway = "mixed", active }: { kind: GlassKind; 
         }
       }
     }
-    // The light is worked out again once any piece has moved a millimetre from where it was when the light was last
-    // worked out, or is in hand; otherwise the table counts towards stillness. Pieces resting against each other are
-    // pulled gently together all the time and creep a fraction of a millimetre a frame, which the light need not follow.
-    const moved = pieces.some((s, i) => Math.abs(s.x - u.was[i].x) + Math.abs(s.z - u.was[i].y) > 1e-3);
-    if (moved || u.held >= 0) {
+    // Sliding things turn a little as they are shoved.
+    if (!rolls(kind)) {
+      for (let i = 0; i < pieces.length; i++) {
+        const v = u.velocity[i];
+        (u.shape.array[i] as THREE.Vector4).x += (v.x * 0.4 - v.y * 0.3) * dt * 0.6;
+      }
+    }
+    // Once no piece has strayed a millimetre from where the table last moved one for three quarters of a second, and
+    // none is in hand, the table sleeps: what is left is the jitter of pieces pressed together, never seen.
+    let strayed = u.held >= 0;
+    for (let i = 0; i < pieces.length && !strayed; i++) strayed = Math.hypot(pieces[i].x - u.calmFrom[i].x, pieces[i].z - u.calmFrom[i].y) > 1e-3;
+    if (strayed) {
+      for (let i = 0; i < pieces.length; i++) u.calmFrom[i].set(pieces[i].x, pieces[i].z);
+      u.calm = 0;
+    } else if ((u.calm += dt) >= 0.75) {
+      u.asleep = true;
+      u.velocity.forEach((v) => v.set(0, 0));
+    }
+    // The light and the shadows are drawn again whenever any piece has moved or turned at all since they were last
+    // drawn, so they always match the glass exactly; asleep, nothing does.
+    let moved = u.held >= 0;
+    for (let i = 0; i < pieces.length && !moved; i++) {
+      const s = pieces[i];
+      moved = s.x !== u.was[i].x || s.z !== u.was[i].y || (u.shape.array[i] as THREE.Vector4).x !== u.wasTurn[i];
+    }
+    if (moved) {
       stir();
-      pieces.forEach((s, i) => u.was[i].set(s.x, s.z));
+      for (let i = 0; i < pieces.length; i++) {
+        u.was[i].set(pieces[i].x, pieces[i].z);
+        u.wasTurn[i] = (u.shape.array[i] as THREE.Vector4).x;
+      }
     } else stillness.frames += 1;
-    pieces.forEach((s, i) => {
+    for (let i = 0; i < pieces.length; i++) {
+      const s = pieces[i];
       const mesh = meshes.current[i];
-      if (!mesh) return;
+      if (!mesh) continue;
       const v = u.velocity[i];
       mesh.position.set(s.x, s.y, s.z);
-      const shape = u.shape.array[i] as THREE.Vector4;
       if (rolls(kind)) {
         // Roll: turn about the axis across the motion, by the distance over the radius.
         const speed = v.length();
-        if (speed > 1e-4) mesh.rotateOnWorldAxis(new THREE.Vector3(v.y, 0, -v.x).normalize(), (speed * dt) / s.w);
+        if (speed > 1e-4) mesh.rotateOnWorldAxis(scratch.axis.set(v.y, 0, -v.x).normalize(), (speed * dt) / s.w);
       } else {
-        // Sliding things turn a little as they are shoved.
-        shape.x += (v.x * 0.4 - v.y * 0.3) * dt * 0.6;
-        mesh.rotation.set(0, -shape.x, 0);
+        mesh.rotation.set(0, -(u.shape.array[i] as THREE.Vector4).x, 0);
       }
-    });
+    }
   });
 
   // Where each grid of light is held: made once, as the grids are built from it.

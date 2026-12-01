@@ -3,6 +3,7 @@
 import { useFrame } from "@react-three/fiber";
 import { useEffect, useMemo } from "react";
 import * as THREE from "three/webgpu";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { atan, color, cos, float, mix, mx_noise_float, positionLocal, sin, smoothstep, step, uniform, vec2, vec3 } from "three/tsl";
 import { useDispose } from "../shared/engine/dispose";
 import { BIGGER, CAN, type Parcel, PIVOT, type Pendulum, VESSELS, type VesselName } from "./pendulum";
@@ -90,22 +91,16 @@ export function Rig({ pendulum, paintColour, vessel }: { pendulum: Pendulum; pai
     tin.roughnessNode = mix(float(0.32), float(0.2), drip) as any;
     tin.clearcoatNode = drip.mul(0.8) as any;
     const bodyGeometry = new THREE.CylinderGeometry(CAN.radius, CAN.radius, CAN.height, 48, 1, true).translate(0, CAN.height / 2, 0);
-    const body = new THREE.Mesh(bodyGeometry, tin);
     // The inside: a wall a few millimetres in and a floor, coated in the paint, so the can has a thickness and nothing is
     // seen through it from above as its paint runs low.
     const inside = new THREE.MeshStandardNodeMaterial({ roughness: 0.25, side: THREE.BackSide });
     const streak = mx_noise_float(vec3(atan(positionLocal.x, positionLocal.z).mul(5), positionLocal.y.mul(18), 0)).mul(0.5).add(0.5) as any;
     inside.colorNode = mix(color("#2e2d2b"), tint, streak.mul(0.6).add(0.35)) as any;
     const innerGeometry = new THREE.CylinderGeometry(CAN.radius - 0.0025, CAN.radius - 0.0025, CAN.height - 0.003, 48, 1, true).translate(0, CAN.height / 2 + 0.0015, 0);
-    const inner = new THREE.Mesh(innerGeometry, inside);
     const innerFloorGeometry = new THREE.CircleGeometry(CAN.radius - 0.0025, 40).rotateX(-Math.PI / 2).translate(0, 0.003, 0);
-    const innerFloor = new THREE.Mesh(innerFloorGeometry, inside);
-    body.castShadow = true;
     const baseGeometry = new THREE.CircleGeometry(CAN.radius, 48).rotateX(Math.PI / 2);
-    const baseMesh = new THREE.Mesh(baseGeometry, tin);
     const rimGeometry = new THREE.TorusGeometry(CAN.radius, 0.0035, 8, 48).rotateX(Math.PI / 2).translate(0, CAN.height, 0);
-    const rim = new THREE.Mesh(rimGeometry, steel);
-    const lowerRim = new THREE.Mesh(rimGeometry.clone().translate(0, -CAN.height + 0.003, 0), steel);
+    const lowerRimGeometry = rimGeometry.clone().translate(0, -CAN.height + 0.003, 0);
     // The paint inside, at its level, glossy.
     const wetPaint = new THREE.MeshPhysicalNodeMaterial({ roughness: 0.05, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03 });
     wetPaint.colorNode = tint as any;
@@ -114,8 +109,12 @@ export function Rig({ pendulum, paintColour, vessel }: { pendulum: Pendulum; pai
     // The bail: a wire arc over the top to the rope.
     // Flattened, so its top meets the rope just over the rim.
     const bailGeometry = new THREE.TorusGeometry(CAN.radius, 0.0022, 6, 32, Math.PI).scale(1, CAN.bail / CAN.radius, 1).translate(0, CAN.height, 0);
-    const bail = new THREE.Mesh(bailGeometry, steel);
-    can.add(body, inner, innerFloor, baseMesh, rim, lowerRim, surface, bail);
+    // Pieces in the can's own space with one material each drawn as one mesh (the tin, its inside, its steel): the
+    // same triangles where they were, so positionLocal reads the same, and four draws fewer in each of three passes.
+    const canTinGeometry = mergeGeometries([bodyGeometry, baseGeometry])!;
+    const canInsideGeometry = mergeGeometries([innerGeometry, innerFloorGeometry])!;
+    const canSteelGeometry = mergeGeometries([rimGeometry, lowerRimGeometry, bailGeometry])!;
+    can.add(new THREE.Mesh(canTinGeometry, tin), new THREE.Mesh(canInsideGeometry, inside), new THREE.Mesh(canSteelGeometry, steel), surface);
     can.traverse((o) => ((o as THREE.Mesh).castShadow = true));
 
     // The knot where the rope is tied to the bail: a lumpy hitch with two wraps and a short loose tail. Built round the
@@ -154,20 +153,13 @@ export function Rig({ pendulum, paintColour, vessel }: { pendulum: Pendulum; pai
     plastic.roughnessNode = mix(float(0.5), float(0.18), pDrip) as any;
     plastic.clearcoatNode = mix(float(0.3), float(0.9), pDrip) as any;
     const pailGeometry = new THREE.CylinderGeometry(pail.top, pail.bottom, pail.height, 56, 1, true).translate(0, pail.height / 2, 0);
-    const pailBody = new THREE.Mesh(pailGeometry, plastic);
     const pailInnerGeometry = new THREE.CylinderGeometry(pail.top - 0.004, pail.bottom - 0.004, pail.height - 0.004, 56, 1, true).translate(0, pail.height / 2 + 0.002, 0);
-    const pailInner = new THREE.Mesh(pailInnerGeometry, inside);
     const pailInnerFloorGeometry = new THREE.CircleGeometry(pail.bottom - 0.004, 48).rotateX(-Math.PI / 2).translate(0, 0.004, 0);
-    const pailInnerFloor = new THREE.Mesh(pailInnerFloorGeometry, inside);
     const pailBaseGeometry = new THREE.CircleGeometry(pail.bottom, 56).rotateX(Math.PI / 2);
-    const pailBase = new THREE.Mesh(pailBaseGeometry, plastic);
     const lipGeometry = new THREE.TorusGeometry(pail.top + 0.002, 0.0065, 10, 56).rotateX(Math.PI / 2).translate(0, pail.height, 0);
-    const lip = new THREE.Mesh(lipGeometry, plastic);
     const ribAt = (h: number) => pail.bottom + ((pail.top - pail.bottom) * h) / pail.height + 0.0015;
     const ribGeometryA = new THREE.TorusGeometry(ribAt(0.17), 0.003, 6, 56).rotateX(Math.PI / 2).translate(0, 0.17, 0);
     const ribGeometryB = new THREE.TorusGeometry(ribAt(0.2), 0.003, 6, 56).rotateX(Math.PI / 2).translate(0, 0.2, 0);
-    const ribA = new THREE.Mesh(ribGeometryA, plastic);
-    const ribB = new THREE.Mesh(ribGeometryB, plastic);
     // Holes, seen from below: dark discs just under the base where each one is.
     const dark = new THREE.MeshBasicNodeMaterial();
     dark.colorNode = color("#060606") as any;
@@ -180,7 +172,10 @@ export function Rig({ pendulum, paintColour, vessel }: { pendulum: Pendulum; pai
     const gripGeometry = new THREE.CylinderGeometry(0.011, 0.011, 0.09, 14).rotateZ(Math.PI / 2).translate(0, pail.height + pail.bail - 0.002, 0);
     const grip = new THREE.Mesh(gripGeometry, gripMaterial);
     const pailSurface = new THREE.Mesh(new THREE.CircleGeometry(1, 48).rotateX(-Math.PI / 2), wetPaint);
-    bucket.add(pailBody, pailInner, pailInnerFloor, pailBase, lip, ribA, ribB, holes, pailBail, grip, pailSurface);
+    // As the can: the pail's plastic and its inside each drawn as one mesh, in the bucket's own space.
+    const pailPlasticGeometry = mergeGeometries([pailGeometry, pailBaseGeometry, lipGeometry, ribGeometryA, ribGeometryB])!;
+    const pailInsideGeometry = mergeGeometries([pailInnerGeometry, pailInnerFloorGeometry])!;
+    bucket.add(new THREE.Mesh(pailPlasticGeometry, plastic), new THREE.Mesh(pailInsideGeometry, inside), holes, pailBail, grip, pailSurface);
     bucket.traverse((o) => ((o as THREE.Mesh).castShadow = true));
 
     // The stream: a tube a segment between each two parcels, and beads where it breaks up.
@@ -211,7 +206,7 @@ export function Rig({ pendulum, paintColour, vessel }: { pendulum: Pendulum; pai
       pailSurface,
       segments,
       beads,
-      geometries: [innerGeometry, innerFloorGeometry, pailInnerGeometry, pailInnerFloorGeometry, beamGeometry, eyeGeometry, ropeGeometry, bodyGeometry, baseGeometry, rimGeometry, lowerRim.geometry, surfaceGeometry, bailGeometry, segmentGeometry, beadGeometry, lumpGeometry, wrapGeometry, tailGeometry, pailGeometry, pailBaseGeometry, lipGeometry, ribGeometryA, ribGeometryB, holeGeometry, pailBailGeometry, gripGeometry, pailSurface.geometry],
+      geometries: [canTinGeometry, canInsideGeometry, canSteelGeometry, pailPlasticGeometry, pailInsideGeometry, innerGeometry, innerFloorGeometry, pailInnerGeometry, pailInnerFloorGeometry, beamGeometry, eyeGeometry, ropeGeometry, bodyGeometry, baseGeometry, rimGeometry, lowerRimGeometry, surfaceGeometry, bailGeometry, segmentGeometry, beadGeometry, lumpGeometry, wrapGeometry, tailGeometry, pailGeometry, pailBaseGeometry, lipGeometry, ribGeometryA, ribGeometryB, holeGeometry, pailBailGeometry, gripGeometry, pailSurface.geometry],
       materials: [inside, wood, steel, rope, tin, wetPaint, streamMaterial, plastic, dark, gripMaterial]
     };
   }, [tint, holeCount, slotMark]);
@@ -246,7 +241,6 @@ export function Rig({ pendulum, paintColour, vessel }: { pendulum: Pendulum; pai
     up.subVectors(PIVOT, pendulum.end);
     const length = up.length();
     up.normalize();
-    q.setFromUnitVectors(Y, up.clone().negate());
     parts.ropeMesh.quaternion.setFromUnitVectors(Y, up);
     parts.ropeMesh.position.copy(pendulum.end);
     parts.ropeMesh.scale.set(1, length, 1);

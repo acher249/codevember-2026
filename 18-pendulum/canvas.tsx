@@ -3,7 +3,7 @@
 import { useFrame } from "@react-three/fiber";
 import { useMemo } from "react";
 import * as THREE from "three/webgpu";
-import { attribute, cameraPosition, color, cos, float, int, max, min, mix, mx_noise_float, normalize, output, positionWorld, sin, smoothstep, transformNormalToView, uniform, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
+import { Fn, If, attribute, cameraPosition, color, cos, float, int, max, min, mix, mx_noise_float, normalize, output, positionWorld, sin, smoothstep, transformNormalToView, uniform, varying, vec2, vec3, vec4, vertexIndex } from "three/tsl";
 import { useDispose } from "../shared/engine/dispose";
 import type { Paint } from "./paint";
 import { CANVAS, FACE, type Pendulum, STAND, STRETCHER } from "./pendulum";
@@ -106,7 +106,15 @@ export function Canvas({ paint, ground, floor = false }: { paint: Paint; ground:
     const cover = smoothstep(0.00001, 0.00012, thick) as any;
     // Paint: its own colour, a touch deeper where it pools, with the skin's faint ripple as it dries.
     const pooled = smoothstep(0.0008, 0.004, thick) as any;
-    const ripple = mx_noise_float(vec3(p.x.mul(220), wetness.mul(3), p.z.mul(220))).mul(float(1).sub(wetness)).mul(0.04) as any;
+    // Worked out only where it can show: on bare canvas the paint's tone is mixed in by zero, and fully wet paint has no
+    // skin yet, so the noise there is skipped (most of the floor's film and of a fresh canvas) with the same result.
+    const ripple = Fn(() => {
+      const r = float(0).toVar();
+      If(cover.greaterThan(0).and(wetness.lessThan(1)), () => {
+        r.assign(mx_noise_float(vec3(p.x.mul(220), wetness.mul(3), p.z.mul(220))).mul(float(1).sub(wetness)).mul(0.04));
+      });
+      return r;
+    })() as any;
     const paintTone = paintColour.mul(float(1).sub(pooled.mul(0.12))).mul(float(1).add(ripple)) as any;
     const albedo = mix(canvasTone, paintTone, cover) as any;
     material.colorNode = albedo;

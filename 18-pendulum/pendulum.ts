@@ -85,6 +85,9 @@ export class Pendulum {
   private trail: { t: number; p: THREE.Vector3 }[] = [];
   // Where each stream's last parcel came down, and which parcel it was, for the way the line runs on from there.
   private last: { x: number; z: number; born: number; floor: boolean }[] = [];
+  // The landings' objects, reused frame after frame (several hundred a second while it pours), so none is left for the
+  // garbage collector.
+  private landingPool: Landing[] = [];
 
   constructor(capacity = 2600) {
     for (let i = 0; i < capacity; i++) this.parcels.push({ p: new THREE.Vector3(), v: new THREE.Vector3(), volume: 0, born: 0, alive: false, stream: 0, axis: new THREE.Vector3() });
@@ -296,8 +299,22 @@ export class Pendulum {
           // of a stream, or one after a break, has nothing to go by but its flight.
           const before = this.last[parcel.stream];
           if (before && before.floor === floor && Math.abs(parcel.born - before.born) < STEP * 1.5) moving.set((at.x - before.x) / STEP, 0, (at.z - before.z) / STEP);
-          this.last[parcel.stream] = { x: at.x, z: at.z, born: parcel.born, floor };
-          this.landings.push({ x: at.x, z: at.z, volume: parcel.volume, vx: moving.x, vz: moving.z, ax: axis.x, az: axis.z, floor });
+          const mark = before ?? (this.last[parcel.stream] = { x: 0, z: 0, born: 0, floor });
+          mark.x = at.x;
+          mark.z = at.z;
+          mark.born = parcel.born;
+          mark.floor = floor;
+          const n = this.landings.length;
+          const landing = this.landingPool[n] ?? (this.landingPool[n] = { x: 0, z: 0, volume: 0, vx: 0, vz: 0, ax: 0, az: 0, floor: false });
+          landing.x = at.x;
+          landing.z = at.z;
+          landing.volume = parcel.volume;
+          landing.vx = moving.x;
+          landing.vz = moving.z;
+          landing.ax = axis.x;
+          landing.az = axis.z;
+          landing.floor = floor;
+          this.landings.push(landing);
         }
       }
     }

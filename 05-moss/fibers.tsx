@@ -347,7 +347,9 @@ export function MossFibers({ bake, field, assets, sunDir, fieldSize, cliffTile, 
     const spot = spotAt(clock) as any;
     const place = spot.div(fieldSize).add(0.5) as any;
     const whole = floor(place.mul(SURFACE_GRID - 1)) as any;
-    const up = normalize((textureLoad(bake.facing, ivec2(int(whole.x), int(whole.y))) as any).xyz) as any;
+    // Each of these is read once and used twice. Built twice, as separate nodes, they ran twice in every vertex.
+    const facing = textureLoad(bake.facing, ivec2(int(whole.x), int(whole.y))) as any;
+    const up = normalize(facing.xyz) as any;
     const map = (texture(bake.map, place) as any).level(0) as any;
     const here = (texture(field.texture, place) as any).level(0) as any;
     const kinds = (texture(bake.kinds, place) as any).level(0) as any;
@@ -356,9 +358,14 @@ export function MossFibers({ bake, field, assets, sunDir, fieldSize, cliffTile, 
     const reach = smoothstep(BUG_REACH, BUG_REACH * 0.8, length(spot.sub(centre))) as any;
     const size = dice2.x.mul(0.006).add(0.01).mul(patch).mul(reach).mul(smoothstep(0.35, 0.45, dice.z)) as any;
     const onTop = map.r.mul(map.r).mul(1.9).add(0.72).mul(mix(map.r.mul(map.r).mul(1.2).add(map.a.mul(0.56)).add(0.12), float(1), kinds.r)).mul(0.026) as any;
-    const relief = (texture(assets.cliffHeight, spot.div(cliffTile)) as any).level(0).r.sub(0.5).mul(mix(float(0.4), float(0.08), (textureLoad(bake.facing, ivec2(int(whole.x), int(whole.y))) as any).w)).mul(edge) as any;
-    const at = surfaceOf(spot).add(up.mul(onTop.add(relief))) as any;
-    const going = surfaceOf(spotAt(clock.add(0.05))).sub(surfaceOf(spot)) as any;
+    const relief = (texture(assets.cliffHeight, spot.div(cliffTile)) as any)
+      .level(0)
+      .r.sub(0.5)
+      .mul(mix(float(0.4), float(0.08), facing.w))
+      .mul(edge) as any;
+    const ground = surfaceOf(spot) as any;
+    const at = ground.add(up.mul(onTop.add(relief))) as any;
+    const going = surfaceOf(spotAt(clock.add(0.05))).sub(ground) as any;
     const ahead = normalize(going.sub(up.mul(dot(going, up))).add(vec3(0.0001, 0, 0))) as any;
     const across = cross(ahead, up) as any;
     const shape3 = positionGeometry as any;
@@ -379,13 +386,14 @@ export function MossFibers({ bake, field, assets, sunDir, fieldSize, cliffTile, 
   const search = useMemo(() => ({ v: null as number | null, lookV: null as number | null, u: 0, foundV: 0, best: 0, tick: 0, point: new THREE.Vector3(), ahead: new THREE.Vector3(), seen: new THREE.Vector3(), focus: 6 }), []);
   useFrame((_, rawDelta) => {
     // Most of the fibres go where the camera is looking: the first place its line of sight comes close to the rock.
+    const eye = camera;
     search.tick += 1;
     if (search.tick % 2 === 0) {
-      camera.getWorldDirection(search.ahead);
+      eye.getWorldDirection(search.ahead);
       search.best = Infinity;
       search.v = search.lookV;
       for (let t = 0.7; t < 18; t *= 1.42) {
-        search.point.copy(camera.position).addScaledVector(search.ahead, t);
+        search.point.copy(eye.position).addScaledVector(search.ahead, t);
         const at = nearestOnCliff(search.point, search);
         const gap = surfaceAt(at.u, at.v, search.seen).distanceTo(search.point);
         if (gap < search.best) {
@@ -400,7 +408,7 @@ export function MossFibers({ bake, field, assets, sunDir, fieldSize, cliffTile, 
     const found = { u: search.u, v: search.foundV };
     centre.value.set(found.u, found.v);
     surfaceAt(found.u, found.v, search.seen);
-    const distance = search.seen.distanceTo(camera.position);
+    const distance = search.seen.distanceTo(eye.position);
     meshes.forEach((mesh, i) => {
       mesh.visible = distance < layers[i].radius * 2.6;
     });
@@ -510,9 +518,11 @@ export function StoneBugs({ surface, count, material, seed }: { surface: THREE.B
     const normal = surface.getAttribute("normal");
     const read = (i: number, out: THREE.Vector3) => out.set(position.getX(i), position.getY(i), position.getZ(i));
     const pick = () => mossy[Math.floor(rand() * mossy.length)];
-    const near = (from: number) => {
-      const a = read(from, new THREE.Vector3());
-      const b = new THREE.Vector3();
+    const origin = new THREE.Vector3();
+    const other = new THREE.Vector3();
+    const near = (start: number) => {
+      const a = read(start, origin);
+      const b = other;
       let best = pick();
       for (let tries = 0; tries < 24; tries++) {
         const next = pick();
@@ -526,40 +536,70 @@ export function StoneBugs({ surface, count, material, seed }: { surface: THREE.B
       const from = pick();
       return { from, to: near(from), t: rand(), speed: 0.012 + rand() * 0.03, rest: 0, size: 0.009 + rand() * 0.006 };
     });
-    return { bugs, rand, near, read, normal };
+    // Whether they have moved since their matrices were last written.
+    return { bugs, rand, near, read, normal, moved: false };
   }, [surface, count, seed]);
   const scratch = useMemo(() => ({ a: new THREE.Vector3(), b: new THREE.Vector3(), up: new THREE.Vector3(), upB: new THREE.Vector3(), side: new THREE.Vector3(), basis: new THREE.Matrix4(), world: new THREE.Vector3(), scale: new THREE.Vector3() }), []);
+  // The walking goes on every frame, in view or not, so that what is seen is always where it would have been.
   useFrame((_, rawDelta) => {
     const instanced = mesh.current;
     if (!instanced || !crawl) return;
     instanced.getWorldPosition(scratch.world);
     if (scratch.world.distanceTo(camera.position) > 16) return;
     const delta = Math.min(rawDelta, 1 / 20);
-    const { a, b, up, upB, side, basis, scale } = scratch;
-    crawl.bugs.forEach((bug, i) => {
-      crawl.read(bug.from, a);
-      crawl.read(bug.to, b);
+    const { a, b } = scratch;
+    for (const bug of crawl.bugs) {
       if (bug.rest > 0) bug.rest -= delta;
-      else bug.t += (delta * bug.speed) / Math.max(0.01, a.distanceTo(b));
+      else bug.t += (delta * bug.speed) / Math.max(0.01, crawl.read(bug.from, a).distanceTo(crawl.read(bug.to, b)));
       if (bug.t >= 1) {
         bug.from = bug.to;
         bug.to = crawl.near(bug.from);
         bug.t = 0;
         bug.rest = crawl.rand() < 0.3 ? crawl.rand() * 2.5 : 0;
+      }
+    }
+    crawl.moved = true;
+  });
+  // But their matrices are only written, and sent to the GPU, when the stone is about to be drawn: the mesh is culled
+  // with the stone, and three calls this just before drawing it, before it uploads the instance matrices.
+  const place = useMemo(
+    () => () => {
+      const instanced = mesh.current;
+      if (!instanced || !crawl || !crawl.moved) return;
+      crawl.moved = false;
+      const { a, b, up, upB, side, basis, scale } = scratch;
+      const n = crawl.normal;
+      crawl.bugs.forEach((bug, i) => {
         crawl.read(bug.from, a);
         crawl.read(bug.to, b);
-      }
-      const n = crawl.normal;
-      up.set(n.getX(bug.from), n.getY(bug.from), n.getZ(bug.from)).lerp(upB.set(n.getX(bug.to), n.getY(bug.to), n.getZ(bug.to)), bug.t).normalize();
-      const ahead = b.sub(a);
-      a.addScaledVector(ahead, bug.t).addScaledVector(up, 0.03);
-      ahead.addScaledVector(up, -ahead.dot(up)).normalize();
-      side.crossVectors(ahead, up);
-      basis.makeBasis(ahead, up, side).scale(scale.setScalar(bug.size)).setPosition(a);
-      instanced.setMatrixAt(i, basis);
-    });
-    instanced.instanceMatrix.needsUpdate = true;
-  });
+        up.set(n.getX(bug.from), n.getY(bug.from), n.getZ(bug.from)).lerp(upB.set(n.getX(bug.to), n.getY(bug.to), n.getZ(bug.to)), bug.t).normalize();
+        const ahead = b.sub(a);
+        a.addScaledVector(ahead, bug.t).addScaledVector(up, 0.03);
+        ahead.addScaledVector(up, -ahead.dot(up)).normalize();
+        side.crossVectors(ahead, up);
+        basis.makeBasis(ahead, up, side).scale(scale.setScalar(bug.size)).setPosition(a);
+        instanced.setMatrixAt(i, basis);
+      });
+      instanced.instanceMatrix.needsUpdate = true;
+    },
+    [crawl, scratch]
+  );
+  // The bounds to cull by: the rock and a beetle's height over it, and, before the first matrices are written, the
+  // unit-sized beetles all sitting at its middle.
+  const bounds = useMemo(() => {
+    if (!surface.boundingSphere) surface.computeBoundingSphere();
+    const rock = surface.boundingSphere as THREE.Sphere;
+    return new THREE.Sphere(rock.center.clone(), Math.max(rock.radius + 0.08, rock.center.length() + 0.9));
+  }, [surface]);
+  const attach = useMemo(
+    () => (instanced: THREE.InstancedMesh | null) => {
+      mesh.current = instanced;
+      if (!instanced) return;
+      instanced.boundingSphere = bounds;
+      instanced.onBeforeRender = place;
+    },
+    [bounds, place]
+  );
   if (!crawl) return null;
-  return <instancedMesh ref={mesh} args={[bugShape(), material, count]} frustumCulled={false} layers={NOT_REFLECTED} />;
+  return <instancedMesh ref={attach} args={[bugShape(), material, count]} layers={NOT_REFLECTED} />;
 }

@@ -5,6 +5,7 @@ import * as THREE from "three/webgpu";
 import { atan, color, float, floor, fract, max, mix, mx_noise_float, positionLocal, sin, smoothstep, step, vec2, vec3 } from "three/tsl";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { useDispose } from "../shared/engine/dispose";
+import { mergeStatic } from "./merge";
 import { lehmer } from "../shared/engine/random";
 import { CANVAS } from "./pendulum";
 
@@ -33,6 +34,16 @@ export const CAN_SPOTS = PAINTS.map((_, k) => {
 
 // Muted by years underfoot: dirt and wear have taken the edge off every colour, and most of it is white, grey and black.
 const MUTED = ["#d9d2c3", "#cfc8b8", "#8a1a26", "#c08a2a", "#2a4594", "#3d9a7e", "#c24a74", "#1c1c1c", "#2a2a2a", "#5c5a56", "#9a948a"];
+
+// A canvas drawn once at load is only read for its upload: once the texture is on the graphics card, its pixels are let
+// go (a 4096 canvas is 64 MB of the tab's memory, which a phone counts against it). The card's copy is taken when the
+// upload is made, so the picture is the same; nothing here updates these textures again.
+function releaseAfterUpload(texture: THREE.CanvasTexture, canvas: HTMLCanvasElement) {
+  texture.onUpdate = () => {
+    texture.onUpdate = null;
+    canvas.width = canvas.height = 1;
+  };
+}
 
 // Paint spilled over the floor over the years, drawn once into a texture: pools, splats with their spray, long drips
 // and the loops of old pendulum paintings that ran off their canvases.
@@ -111,6 +122,7 @@ export function spills(size: number, seed: number, colours = MUTED) {
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
+  releaseAfterUpload(tex, c);
   return tex;
 }
 
@@ -148,6 +160,7 @@ export function painting(size: number, seed: number) {
   }
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
+  releaseAfterUpload(tex, c);
   return tex;
 }
 
@@ -173,6 +186,8 @@ export function Cans() {
     // Lanes round the can, each with its own drip (or none), as wide and as long as a hash of the lane says.
     const LANES = 11;
     const laneWidth = (Math.PI * 2 * R) / LANES;
+    // Each can's paint, shaded by constants alone, for drawing its pieces as one below.
+    const paints: THREE.Material[] = [];
     const hash = (n: any, a: number, b: number) => fract(sin(n.mul(a).add(b)).mul(43758.5453)) as any;
     PAINTS.forEach((p, k) => {
       const random = lehmer(311 + k * 17);
@@ -207,6 +222,7 @@ export function Cans() {
       const streak = mx_noise_float(vec3(around.mul(2), y.mul(60), k)).mul(0.5).add(0.5) as any;
       wall.colorNode = mix(color(p.colour).mul(0.55), color(p.colour), streak) as any;
       materials.push(label, paint, wall);
+      paints.push(paint);
       // Drops on the floor round it: a few big ones near its foot and a scatter of small ones further out.
       const drops: THREE.BufferGeometry[] = [];
       for (let n = 0; n < 16; n++) {
@@ -228,6 +244,10 @@ export function Cans() {
       can.rotation.y = k * 1.7;
       group.add(can);
     });
+    // The lids drawn as one, and each can's paint (its surface and the drops round it) as one: about a dozen draws fewer.
+    // The labels and inside walls read positionLocal, so they stay as they are.
+    const flat = new Set<THREE.Material>([tin, ...paints]);
+    geometries.push(...mergeStatic(group, (m) => !flat.has(m)));
     return { group, geometries, materials };
   }, []);
   useDispose(...parts.geometries, ...parts.materials);

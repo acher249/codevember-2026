@@ -2,7 +2,7 @@
 
 import { useMemo } from "react";
 import * as THREE from "three/webgpu";
-import { Fn, attribute, cameraPosition, color, cross, dot, max, mod, normalize, positionGeometry, pow, sin, smoothstep, time, vec3, vec4 } from "three/tsl";
+import { Fn, attribute, cameraPosition, cross, dot, max, mod, normalize, positionGeometry, pow, sin, smoothstep, time, uniform, vec3, vec4 } from "three/tsl";
 import { useDispose } from "../shared/engine/dispose";
 import type { QualityTier } from "../shared/engine/types";
 import { sky } from "./backdrop";
@@ -50,20 +50,24 @@ export function Air({ look, tier }: { look: Look; tier: QualityTier }) {
       kind === "fireflies"
         ? vec3(sin(time.mul(0.31).add(seed)).mul(0.35), sin(time.mul(0.23).add(seed.mul(1.7))).mul(0.25), sin(time.mul(0.19).add(seed.mul(2.3))).mul(0.3))
         : kind === "rain"
-            ? vec3(0, 0, 0)
-            : vec3(sin(time.mul(0.2).add(seed)).mul(0.15), sin(time.mul(0.17).add(seed.mul(1.3))).mul(0.12), 0)
+          ? vec3(0, 0, 0)
+          : vec3(sin(time.mul(0.2).add(seed)).mul(0.15), sin(time.mul(0.17).add(seed.mul(1.3))).mul(0.12), 0)
     ) as any;
     const moved = s.xyz.add(v.xyz.mul(time)).add(wander) as any;
     const min = vec3(...BOX.min) as any;
     const span = vec3(...BOX.size) as any;
     const centre = mod(moved.sub(min), span).add(min) as any;
     const toEye = normalize(cameraPosition.sub(centre)) as any;
-    const radius = {
-      motes: 0.005,
-      pollen: 0.008,
-      fireflies: 0.014,
-      rain: 0.0022
-    }[kind] as number;
+    // Size and tint held in uniforms, the same values constants would carry: dust and pollen, otherwise alike, then share
+    // one shader.
+    const radius = uniform(
+      {
+        motes: 0.005,
+        pollen: 0.008,
+        fireflies: 0.014,
+        rain: 0.0022
+      }[kind] as number
+    ) as any;
     let place: any;
     if (kind === "rain") {
       // A streak along the way it falls, as the shutter catches it.
@@ -77,7 +81,7 @@ export function Air({ look, tier }: { look: Look; tier: QualityTier }) {
       place = centre.add(right.mul(positionGeometry.x.mul(r))).add(upward.mul(positionGeometry.y.mul(r)));
     }
     material.positionNode = place;
-    const tint = color(kind === "fireflies" ? "#d8ff6a" : kind === "pollen" ? "#fff2b0" : kind === "rain" ? "#dfe9ec" : "#fff0d0") as any;
+    const tint = uniform(new THREE.Color(kind === "fireflies" ? "#d8ff6a" : kind === "pollen" ? "#fff2b0" : kind === "rain" ? "#dfe9ec" : "#fff0d0")) as any;
     material.colorNode = Fn(() => {
       const r = positionGeometry.xy.length() as any;
       const soft = kind === "rain" ? smoothstep(1, 0, positionGeometry.x.abs()).mul(smoothstep(1, 0.3, positionGeometry.y.abs())) : smoothstep(1, 0.1, r);
@@ -91,8 +95,8 @@ export function Air({ look, tier }: { look: Look; tier: QualityTier }) {
               .pow(3)
               .mul(3)
           : kind === "rain"
-              ? sky.power.mul(0.12).add(sky.flash.mul(1.5))
-              : pow(toward, 4).mul(1.5).add(0.05).mul(sky.power);
+            ? sky.power.mul(0.12).add(sky.flash.mul(1.5))
+            : pow(toward, 4).mul(1.5).add(0.05).mul(sky.power);
       return vec4(tint.mul(soft).mul(lit), 1);
     })() as any;
     const mesh = new THREE.Mesh(geometry, material);

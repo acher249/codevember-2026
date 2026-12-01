@@ -362,12 +362,12 @@ export function letterSlots(centre: THREE.Vector3, width: number, height: number
   const wide = width > height * 0.9;
   const lines = wide ? ["Thanks for", "following along"] : ["Thanks", "for following", "along"];
   const small = wide ? ["30 days, 30 worlds. See you next November."] : ["30 days, 30 worlds.", "See you next November."];
-  // As many cells across as there are poster cubes for the front layer (about half of them, so the cubes are chunky).
+  // No more cells than `fine`, the cubes the caller has for the front layer.
   // At least 90 across, so that even on a narrow screen (a phone held upright) each letter is a dozen cubes or more high
   // and reads; the cubes shrink to fit as they fly in.
   let across = Math.max(90, Math.round(width / CUBE));
   let big = cells(lines, across, 800, fontOf("--font-display"), wide ? 1.0 : 0.95);
-  while (big.out.length > fine * 0.5 && across > 40) {
+  while (big.out.length > fine && across > 40) {
     across = Math.round(across * 0.9);
     big = cells(lines, across, 800, fontOf("--font-display"), wide ? 1.0 : 0.95);
   }

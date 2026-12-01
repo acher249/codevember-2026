@@ -128,10 +128,17 @@ function solve(open: number, sweep: number, out: Pose) {
 // the leading edge and rounding over it.
 function membraneHeight(u: number, v: number) {
   // A gentle slope, so the coverts lying on it run smoothly back over the arm, as the feathers make a smooth airfoil.
-  return girth(u * 2)[2] * (0.85 - 0.3 * v * v - 0.25 * Math.max(0, v - 0.85) / 0.15);
+  return girth(u * 2)[2] * (0.85 - 0.3 * v * v - (0.25 * Math.max(0, v - 0.85)) / 0.15);
 }
 
 // The underside of the web: a shallower curve below the bones, meeting the top at the leading edge.
+// How far the skin a covert lies against stands off the bones' plane, above the web or (underneath) below it.
+const skinAt = (under: boolean | undefined, u: number, v: number) => (under ? -membraneUnder(u, v) : membraneHeight(u, v));
+// Where along its length a covert is checked against the skin under it.
+const CLEARANCE_CHECKS = [0.25, 0.5, 0.75, 1];
+// How strongly bone `b` turns a feather at `along` (bone index plus fraction) on a wing bent `width` wide.
+const nearBone = (along: number, b: number, width: number) => Math.exp(-(((along - (b + 0.5)) / width) ** 2));
+
 function membraneUnder(u: number, v: number) {
   const thick = girth(u * 2)[2];
   // Nearly flat, so the underwing coverts lie along it rather than tipping down off it.
@@ -140,7 +147,10 @@ function membraneUnder(u: number, v: number) {
 
 // A point on a bone, `t` of the way along it, `side` off it toward the leading edge and `up` above it.
 function along(pose: Pose, bone: number, t: number, side: number, up: number, out: THREE.Vector3) {
-  return out.set(LENGTHS[bone] * t, side, up).applyQuaternion(pose.turns[bone]).add(pose.joints[bone]);
+  return out
+    .set(LENGTHS[bone] * t, side, up)
+    .applyQuaternion(pose.turns[bone])
+    .add(pose.joints[bone]);
 }
 
 // The web of skin in front of the arm: `u` from shoulder to wrist, `v` from the bones (0) to the leading edge (1),
@@ -151,7 +161,10 @@ function web(pose: Pose, u: number, v: number, up: number, out: THREE.Vector3) {
   else out.copy(e).lerp(w, (u - ELBOW) / (1 - ELBOW));
   const turn = pose.turns[u < ELBOW ? 0 : 1];
   // The leading edge: the line from shoulder to wrist, bowed a little forward.
-  scratch.v.copy(s).lerp(w, u).addScaledVector(scratch.w.copy(Y).applyQuaternion(turn), 0.012 * Math.sin(Math.PI * u) + girth(u * 2)[0] * 0.9);
+  scratch.v
+    .copy(s)
+    .lerp(w, u)
+    .addScaledVector(scratch.w.copy(Y).applyQuaternion(turn), 0.012 * Math.sin(Math.PI * u) + girth(u * 2)[0] * 0.9);
   out.lerp(scratch.v, v);
   return out.addScaledVector(scratch.w.copy(Z).applyQuaternion(turn), up);
 }
@@ -202,26 +215,23 @@ const GIRTH: [number, number, number, number][] = [
   [2.6, 0.007, 0.005, 0.005],
   [3, 0.002, 0.002, 0.002]
 ];
+// Read thousands of times a frame (the web's skin and every covert on it), so it fills one shared tuple rather than
+// making new arrays: read it at once, before the next call.
+const girthOut: [number, number, number] = [0, 0, 0];
 function girth(s: number) {
   const c = THREE.MathUtils.clamp(s, 0, 3);
   let i = 0;
   while (i < GIRTH.length - 2 && GIRTH[i + 1][0] < c) i++;
-  const [a, b] = [GIRTH[i], GIRTH[i + 1]];
+  const a = GIRTH[i];
+  const b = GIRTH[i + 1];
   const k = (c - a[0]) / (b[0] - a[0]);
-  return [1, 2, 3].map((j) => THREE.MathUtils.lerp(a[j], b[j], k)) as [number, number, number];
+  for (let j = 1; j <= 3; j++) girthOut[j - 1] = THREE.MathUtils.lerp(a[j], b[j], k);
+  return girthOut;
 }
 
 // A bone along +x, from `from` to `to` of its length: its radius all round at each point (`a` is the angle round it,
 // 0 toward the leading edge and a quarter turn up toward the back), and where its middle runs. Capped at both ends.
-function boneGeometry(
-  length: number,
-  radius: (t: number, a: number) => number,
-  centre: (t: number) => [number, number] = () => [0, 0],
-  from = 0,
-  to = 1,
-  rows = 72,
-  around = 28
-) {
+function boneGeometry(length: number, radius: (t: number, a: number) => number, centre: (t: number) => [number, number] = () => [0, 0], from = 0, to = 1, rows = 72, around = 28) {
   const position: number[] = [];
   const index: number[] = [];
   const grain: number[] = [];
@@ -266,7 +276,7 @@ const facing = (a: number, centre: number, width: number) => Math.exp(-((wrap(a 
 const SECONDARIES = 16;
 const knobAt = (i: number) => 0.97 - (i / (SECONDARIES - 1)) * 0.92;
 
-function buildArm(skinMaterial: THREE.Material, boneMaterial: THREE.Material) {
+function buildArm(skinMaterial: THREE.Material, boneMaterial: THREE.Material, withBones = true) {
   const bones = [0, 1, 2, 3].map(() => new THREE.Bone());
   for (let b = 0; b < 3; b++) {
     bones[b].add(bones[b + 1]);
@@ -330,9 +340,12 @@ function buildArm(skinMaterial: THREE.Material, boneMaterial: THREE.Material) {
   // The bones themselves, each carried by its joint, modelled on a gull's: angles round a bone are 0 toward the
   // leading edge, a quarter turn up to the back of the wing, a half turn to the trailing edge.
   const geometries: THREE.BufferGeometry[] = [];
-  const put = (bone: THREE.Bone, shape: THREE.BufferGeometry, x = 0, y = 0, turn = 0, z = 0) => {
-    geometries.push(shape);
-    const mesh = new THREE.Mesh(shape, boneMaterial);
+  // Only the lead is x-rayed: the rest of the flock never shows its bones, so they are not built for it at all.
+  const put = (bone: THREE.Bone, shape: () => THREE.BufferGeometry, x = 0, y = 0, turn = 0, z = 0) => {
+    if (!withBones) return;
+    const built = shape();
+    geometries.push(built);
+    const mesh = new THREE.Mesh(built, boneMaterial);
     mesh.position.set(x, y, z);
     mesh.rotation.z = turn;
     mesh.renderOrder = 30;
@@ -349,8 +362,7 @@ function buildArm(skinMaterial: THREE.Material, boneMaterial: THREE.Material) {
   // deltopectoral crest, where the flight muscle pulls; behind, the bicipital crest, with the pneumatic opening that lets
   // the air sacs into the bone below it. A shaft with a gentle S, and at the elbow the two condyles, back and belly,
   // that the forearm turns on.
-  put(
-    bones[0],
+  put(bones[0], () =>
     boneGeometry(
       humerus,
       (t, a) =>
@@ -373,54 +385,74 @@ function buildArm(skinMaterial: THREE.Material, boneMaterial: THREE.Material) {
   // down its trailing side, a little toward the back, a quill knob for each secondary.
   put(
     bones[1],
-    boneGeometry(
-      forearm,
-      (t, a) => {
-        let knobs = 0;
-        for (let i = 0; i < SECONDARIES; i++) knobs += bump(t, knobAt(i), 0.009);
-        return (
-          0.0041 * (1 + 0.1 * Math.cos(2 * a)) +
-          0.0042 * bump(t, 0.01, 0.05) * (1 + 0.3 * Math.cos(2 * a)) +
-          0.0035 * bump(t, -0.045, 0.03) * facing(a, back, 0.9) +
-          0.0026 * bump(t, 0.985, 0.04) * (1 + 0.45 * Math.cos(2 * a)) +
-          0.0013 * Math.min(1, knobs) * facing(a, back - 0.55, 0.45)
-        );
-      },
-      (t) => [-0.0105 * Math.sin(Math.PI * THREE.MathUtils.clamp(t, 0, 1)), 0.0018 * Math.sin(Math.PI * THREE.MathUtils.clamp(t, 0, 1))],
-      -0.07,
-      1.01,
-      110,
-      28
-    ),
+    () =>
+      boneGeometry(
+        forearm,
+        (t, a) => {
+          let knobs = 0;
+          for (let i = 0; i < SECONDARIES; i++) knobs += bump(t, knobAt(i), 0.009);
+          return (
+            0.0041 * (1 + 0.1 * Math.cos(2 * a)) +
+            0.0042 * bump(t, 0.01, 0.05) * (1 + 0.3 * Math.cos(2 * a)) +
+            0.0035 * bump(t, -0.045, 0.03) * facing(a, back, 0.9) +
+            0.0026 * bump(t, 0.985, 0.04) * (1 + 0.45 * Math.cos(2 * a)) +
+            0.0013 * Math.min(1, knobs) * facing(a, back - 0.55, 0.45)
+          );
+        },
+        (t) => [-0.0105 * Math.sin(Math.PI * THREE.MathUtils.clamp(t, 0, 1)), 0.0018 * Math.sin(Math.PI * THREE.MathUtils.clamp(t, 0, 1))],
+        -0.07,
+        1.01,
+        110,
+        28
+      ),
     0.004,
     -0.001
   );
   // The radius, slim and nearly straight, in front, its head at the elbow and a broader end at the wrist.
   put(
     bones[1],
-    boneGeometry(
-      forearm * 0.96,
-      (t) => 0.0023 + 0.0019 * bump(t, 0.02, 0.04) + 0.0016 * bump(t, 0.97, 0.04),
-      (t) => [0.0016 * Math.sin(Math.PI * 2 * t), 0.0012 * Math.sin(Math.PI * t)],
-      0,
-      1,
-      72,
-      18
-    ),
+    () =>
+      boneGeometry(
+        forearm * 0.96,
+        (t) => 0.0023 + 0.0019 * bump(t, 0.02, 0.04) + 0.0016 * bump(t, 0.97, 0.04),
+        (t) => [0.0016 * Math.sin(Math.PI * 2 * t), 0.0012 * Math.sin(Math.PI * t)],
+        0,
+        1,
+        72,
+        18
+      ),
     0.007,
     0.0095
   );
   // The wrist: the radiale, a chunky block in front, and behind it the ulnare, notched like a V.
   put(
     bones[2],
-    boneGeometry(0.009, (t, a) => 0.0042 * Math.sin(Math.PI * t) ** 0.6 * (1 + 0.2 * Math.cos(2 * a)), () => [0, 0], 0, 1, 16, 16),
+    () =>
+      boneGeometry(
+        0.009,
+        (t, a) => 0.0042 * Math.sin(Math.PI * t) ** 0.6 * (1 + 0.2 * Math.cos(2 * a)),
+        () => [0, 0],
+        0,
+        1,
+        16,
+        16
+      ),
     -0.009,
     0.0055,
     0.3
   );
   put(
     bones[2],
-    boneGeometry(0.01, (t, a) => 0.0038 * Math.sin(Math.PI * t) ** 0.6 * (1 + 0.35 * Math.cos(2 * a) - 0.25 * facing(a, 0, 0.5)), () => [0, 0], 0, 1, 16, 16),
+    () =>
+      boneGeometry(
+        0.01,
+        (t, a) => 0.0038 * Math.sin(Math.PI * t) ** 0.6 * (1 + 0.35 * Math.cos(2 * a) - 0.25 * facing(a, 0, 0.5)),
+        () => [0, 0],
+        0,
+        1,
+        16,
+        16
+      ),
     -0.009,
     -0.0065,
     -0.4
@@ -431,66 +463,117 @@ function buildArm(skinMaterial: THREE.Material, boneMaterial: THREE.Material) {
   const metacarpus = hand * 0.6;
   put(
     bones[2],
-    boneGeometry(
-      metacarpus,
-      (t, a) =>
-        0.0032 * (1 + 0.12 * Math.cos(2 * a)) +
-        0.0042 * bump(t, 0.03, 0.06) * (1 + 0.35 * Math.cos(2 * a)) +
-        0.0048 * bump(t, 0.09, 0.05) * facing(a, 0.25, 0.45) +
-        0.0022 * bump(t, 0.12, 0.035) * facing(a, -up, 0.4) +
-        0.002 * bump(t, 0.985, 0.035),
-      (t) => [0.0006 * Math.sin(Math.PI * t), 0],
-      -0.02,
-      1.02,
-      80,
-      24
-    ),
+    () =>
+      boneGeometry(
+        metacarpus,
+        (t, a) =>
+          0.0032 * (1 + 0.12 * Math.cos(2 * a)) +
+          0.0042 * bump(t, 0.03, 0.06) * (1 + 0.35 * Math.cos(2 * a)) +
+          0.0048 * bump(t, 0.09, 0.05) * facing(a, 0.25, 0.45) +
+          0.0022 * bump(t, 0.12, 0.035) * facing(a, -up, 0.4) +
+          0.002 * bump(t, 0.985, 0.035),
+        (t) => [0.0006 * Math.sin(Math.PI * t), 0],
+        -0.02,
+        1.02,
+        80,
+        24
+      ),
     0.003
   );
   put(
     bones[2],
-    boneGeometry(
-      metacarpus,
-      (t) => 0.0015 + 0.0011 * bump(t, 0.985, 0.04) + 0.0011 * bump(t, 0.13, 0.04),
-      (t) => [-0.0028 - 0.0085 * Math.sin((Math.PI * (t - 0.12)) / 0.88), -0.0006],
-      0.12,
-      1,
-      64,
-      14
-    ),
+    () =>
+      boneGeometry(
+        metacarpus,
+        (t) => 0.0015 + 0.0011 * bump(t, 0.985, 0.04) + 0.0011 * bump(t, 0.13, 0.04),
+        (t) => [-0.0028 - 0.0085 * Math.sin((Math.PI * (t - 0.12)) / 0.88), -0.0006],
+        0.12,
+        1,
+        64,
+        14
+      ),
     0.003
   );
   // The thumb's one bone, angled forward off the extensor process, with a tiny claw.
   put(
     bones[2],
-    boneGeometry(0.03, (t) => 0.0024 * (1 - t * 0.6) + 0.001 * bump(t, 0, 0.1), (t) => [0.0008 * t * t, 0], 0, 1, 24, 14),
+    () =>
+      boneGeometry(
+        0.03,
+        (t) => 0.0024 * (1 - t * 0.6) + 0.001 * bump(t, 0, 0.1),
+        (t) => [0.0008 * t * t, 0],
+        0,
+        1,
+        24,
+        14
+      ),
     0.016,
     0.008,
     deg(26)
   );
-  put(bones[2], boneGeometry(0.009, (t) => 0.0011 * (1 - t) + 0.0002, (t) => [-0.0012 * t * t, 0], 0, 1, 10, 10), 0.016 + 0.03 * Math.cos(deg(26)), 0.008 + 0.03 * Math.sin(deg(26)), deg(10));
+  put(
+    bones[2],
+    () =>
+      boneGeometry(
+        0.009,
+        (t) => 0.0011 * (1 - t) + 0.0002,
+        (t) => [-0.0012 * t * t, 0],
+        0,
+        1,
+        10,
+        10
+      ),
+    0.016 + 0.03 * Math.cos(deg(26)),
+    0.008 + 0.03 * Math.sin(deg(26)),
+    deg(10)
+  );
   // The major digit: its first phalanx a broad flat blade with a flange behind, then the slim pointed second. The
   // minor digit is one small bone at the back of the hand's end.
   const first = hand * 0.25;
   put(
     bones[2],
-    boneGeometry(
-      first,
-      (t, a) => (0.0019 + 0.0034 * facing(a, back, 0.75) * Math.sin(Math.PI * (0.15 + t * 0.7)) + 0.0012 * bump(t, 0, 0.08)) * (0.42 + 0.58 * Math.abs(Math.cos(a))),
-      (t) => [-0.0005 * Math.sin(Math.PI * t), 0],
-      0,
-      1,
-      40,
-      24
-    ),
+    () =>
+      boneGeometry(
+        first,
+        (t, a) => (0.0019 + 0.0034 * facing(a, back, 0.75) * Math.sin(Math.PI * (0.15 + t * 0.7)) + 0.0012 * bump(t, 0, 0.08)) * (0.42 + 0.58 * Math.abs(Math.cos(a))),
+        (t) => [-0.0005 * Math.sin(Math.PI * t), 0],
+        0,
+        1,
+        40,
+        24
+      ),
     metacarpus + 0.004
   );
   put(
     bones[2],
-    boneGeometry(hand * 0.15, (t) => 0.0019 * (1 - t * 0.88) + 0.0006 * bump(t, 0, 0.12), (t) => [0.0008 * t, 0], 0, 1, 30, 14),
+    () =>
+      boneGeometry(
+        hand * 0.15,
+        (t) => 0.0019 * (1 - t * 0.88) + 0.0006 * bump(t, 0, 0.12),
+        (t) => [0.0008 * t, 0],
+        0,
+        1,
+        30,
+        14
+      ),
     metacarpus + first + 0.005
   );
-  put(bones[2], boneGeometry(0.018, (t) => 0.0012 * (1 - t * 0.7), () => [0, 0], 0, 1, 14, 10), metacarpus + 0.004, -0.0095, deg(-14));
+  put(
+    bones[2],
+    () =>
+      boneGeometry(
+        0.018,
+        (t) => 0.0012 * (1 - t * 0.7),
+        () => [0, 0],
+        0,
+        1,
+        14,
+        10
+      ),
+    metacarpus + 0.004,
+    -0.0095,
+    deg(-14)
+  );
 
   // The web in front of the arm: a fold of skin from the bones to the leading edge, with a top and an underside
   // that wrap round the leading edge, reshaped every frame.
@@ -631,23 +714,58 @@ function layout() {
   };
 
   // Four tertials by the elbow, long and broad, lying over the inner secondaries.
-  for (let i = 0; i < 4; i++) add(1, "tertial", { k: i / 3, bone: 0, t: 0.62 + i * 0.1, side: -0.006, open: deg(-114 + i * 5), shut: deg(-97 + i * 0.5), length: 0.25 - i * 0.012, order: i, roll: 0.06, give: 0.7 });
+  for (let i = 0; i < 4; i++)
+    add(1, "tertial", { k: i / 3, bone: 0, t: 0.62 + i * 0.1, side: -0.006, open: deg(-114 + i * 5), shut: deg(-97 + i * 0.5), length: 0.25 - i * 0.012, order: i, roll: 0.06, give: 0.7 });
   // Sixteen secondaries, one from each quill knob of the ulna, broad with square tips.
   for (let i = 0; i < SECONDARIES; i++) {
     const k = i / (SECONDARIES - 1);
-    add(1, "secondary", { k, bone: 1, t: knobAt(i), side: -0.007, open: deg(-86 - k * 20), shut: deg(-92 - k * 2), length: 0.225 + Math.sin(k * Math.PI) * 0.01, order: 4 + SECONDARIES - 1 - i, roll: 0.07, give: 0.6 });
+    add(1, "secondary", {
+      k,
+      bone: 1,
+      t: knobAt(i),
+      side: -0.007,
+      open: deg(-86 - k * 20),
+      shut: deg(-92 - k * 2),
+      length: 0.225 + Math.sin(k * Math.PI) * 0.01,
+      order: 4 + SECONDARIES - 1 - i,
+      roll: 0.07,
+      give: 0.6
+    });
   }
   // Ten primaries from the hand, fanning out, the outer ones longest and narrowest.
   const primary = [0.235, 0.25, 0.27, 0.295, 0.32, 0.35, 0.38, 0.405, 0.42, 0.405];
   for (let i = 0; i < 10; i++) {
     const k = i / 9;
-    add(i < 5 ? 1 : 0, "primary", { k, bone: 2, t: 0.04 + k * 0.94, side: -0.004, open: deg(-88 + k * 70), shut: deg(-90 + k * 1.5), length: primary[i], order: 4 + SECONDARIES + i, roll: 0.06, give: 0.55 });
+    add(i < 5 ? 1 : 0, "primary", {
+      k,
+      bone: 2,
+      t: 0.04 + k * 0.94,
+      side: -0.004,
+      open: deg(-88 + k * 70),
+      shut: deg(-90 + k * 1.5),
+      length: primary[i],
+      order: 4 + SECONDARIES + i,
+      roll: 0.06,
+      give: 0.55
+    });
   }
   const flight = plumes.slice();
   // A greater covert over each flight feather's base, primary coverts on the hand.
   for (const f of flight) {
     const onHand = f.bone === 2;
-    add(2, onHand ? "primaryCovert" : "greater", { k: f.k, bone: f.bone, t: Math.min(1, f.t + 0.012), side: 0.012, open: f.open + deg(4), shut: f.shut, length: f.length * (onHand ? 0.36 : 0.46), z: 0.012, rest: 0.05, roll: 0.05, give: 0.9 });
+    add(2, onHand ? "primaryCovert" : "greater", {
+      k: f.k,
+      bone: f.bone,
+      t: Math.min(1, f.t + 0.012),
+      side: 0.012,
+      open: f.open + deg(4),
+      shut: f.shut,
+      length: f.length * (onHand ? 0.36 : 0.46),
+      z: 0.012,
+      rest: 0.05,
+      roll: 0.05,
+      give: 0.9
+    });
   }
   // Rows on the web in front of the arm, each nearer the leading edge lying over the one behind it, staggered so each
   // feather covers the gap between two below: a row of medians, then lesser coverts, then marginals on the edge.
@@ -666,7 +784,16 @@ function layout() {
       if (u > 1.02) continue;
       // They point back and out, more outward toward the wrist.
       const open = deg(THREE.MathUtils.lerp(-104, -82, u) + jitter(4));
-      const f = { k: u, web: [Math.min(1, u), row.v + jitter(0.015)] as [number, number], open, shut: deg(-93 + jitter(3)), length: row.length * (0.92 + random() * 0.16), z: 0.016 + r * 0.0035, rest: 0.07 + random() * 0.04, give: 1 + r * 0.08 };
+      const f = {
+        k: u,
+        web: [Math.min(1, u), row.v + jitter(0.015)] as [number, number],
+        open,
+        shut: deg(-93 + jitter(3)),
+        length: row.length * (0.92 + random() * 0.16),
+        z: 0.016 + r * 0.0035,
+        rest: 0.07 + random() * 0.04,
+        give: 1 + r * 0.08
+      };
       add(row.kind, row.role, f);
     }
   });
@@ -680,18 +807,41 @@ function layout() {
       const u = (i + (r % 2) * 0.5 + 0.3) / (row.count + 0.3);
       if (u > 1.02) continue;
       const open = deg(THREE.MathUtils.lerp(76, 98, u) + jitter(4));
-      add(row.kind, row.role, { k: u, web: [Math.min(1, u), v + jitter(0.015)], under: true, open, shut: deg(87 + jitter(3)), length: length * (0.92 + random() * 0.16), z: 0.016 + r * 0.0035, rest: 0.07 + random() * 0.04, give: 1 + r * 0.08 });
+      add(row.kind, row.role, {
+        k: u,
+        web: [Math.min(1, u), v + jitter(0.015)],
+        under: true,
+        open,
+        shut: deg(87 + jitter(3)),
+        length: length * (0.92 + random() * 0.16),
+        z: 0.016 + r * 0.0035,
+        rest: 0.07 + random() * 0.04,
+        give: 1 + r * 0.08
+      });
     }
   });
   // Median and marginal coverts over the hand.
   for (let i = 0; i < 8; i++) add(2, "median", { k: i / 7, bone: 2, t: 0.04 + i * 0.11, side: 0.02, open: deg(-92 + i * 6), shut: deg(-90), length: 0.07 - i * 0.003, z: 0.017, give: 1 });
   for (let r = 0; r < 2; r++) {
-    for (let i = 0; i < 11; i++) add(3, "marginal", { k: i / 10, bone: 2, t: 0.05 + (i + r * 0.5) * 0.075, side: 0.026 + r * 0.007, open: deg(-84 + i * 4 + jitter(4)), shut: deg(-90), length: 0.034 - r * 0.004, z: 0.02 + r * 0.003, give: 1.4 });
+    for (let i = 0; i < 11; i++)
+      add(3, "marginal", {
+        k: i / 10,
+        bone: 2,
+        t: 0.05 + (i + r * 0.5) * 0.075,
+        side: 0.026 + r * 0.007,
+        open: deg(-84 + i * 4 + jitter(4)),
+        shut: deg(-90),
+        length: 0.034 - r * 0.004,
+        z: 0.02 + r * 0.003,
+        give: 1.4
+      });
   }
   // The alula: four stiff little feathers on the thumb, along the leading edge at the wrist.
-  for (let i = 0; i < 4; i++) add(2, "alula", { k: i / 3, bone: 2, t: 0.02 + i * 0.025, side: 0.03, open: deg(-14 - i * 7), shut: deg(-82), length: 0.12 - i * 0.017, z: 0.026 - i * 0.002, roll: -0.12, give: 0.7 });
+  for (let i = 0; i < 4; i++)
+    add(2, "alula", { k: i / 3, bone: 2, t: 0.02 + i * 0.025, side: 0.03, open: deg(-14 - i * 7), shut: deg(-82), length: 0.12 - i * 0.017, z: 0.026 - i * 0.002, roll: -0.12, give: 0.7 });
   // Humerals at the root, where the wing would meet the body.
-  for (let i = 0; i < 6; i++) add(2, "humeral", { k: i / 5, bone: 0, t: 0.02 + i * 0.09, side: 0.006, open: deg(-100 + i * 2 + jitter(3)), shut: deg(-96), length: 0.2 + i * 0.012, z: 0.03, roll: -0.1, give: 0.9 });
+  for (let i = 0; i < 6; i++)
+    add(2, "humeral", { k: i / 5, bone: 0, t: 0.02 + i * 0.09, side: 0.006, open: deg(-100 + i * 2 + jitter(3)), shut: deg(-96), length: 0.2 + i * 0.012, z: 0.03, roll: -0.1, give: 0.9 });
   // The flight feathers in one chain from the body to the tip, in the order they grow along the arm. Neighbours in it are held close in angle, so the trailing edge stays whole as the wing folds and bends.
   const rank: Role[] = ["tertial", "secondary", "primary"];
   const chain = plumes.filter((p) => rank.includes(p.role)).sort((a, b) => a.bone + a.t - (b.bone + b.t));
@@ -707,21 +857,130 @@ const SPECIES: Record<string, Species> = {
   // A herring gull: pale grey, the outer primaries black toward their tips with white spots at the very end, and a
   // white trailing edge along the secondaries.
   gull: {
-    flight: { base: "#a3adb7", tip: "#9ba6b0", shaft: "#c4ccd3", edge: "#f4f4f1", edgeAmount: 0.95, sideEdge: 0.08, tipFringe: 1, second: { base: "#a9b3bd", tip: "#121315", blend: [0.5, 0.62] }, down: 0.08, barbs: 210, ragged: 0.04, splits: 0.01, sheen: 0.4, roughness: 0.6, glow: 0.35, light: LIGHT, bowed: true },
-    covert: { base: "#8f99a3", tip: "#b3bcc5", blend: [0.15, 0.85], shaft: "#c2c9d0", shaftAmount: 0.35, edge: "#c9d0d6", edgeAmount: 0.25, sideEdge: 0.4, tipFringe: 0.6, down: 0.3, barbs: 130, ragged: 0.08, splits: 0.015, sheen: 0.55, roughness: 0.66, glow: 0.3, light: LIGHT, bowed: true },
-    tone: (role, k) => (role === "primary" ? smooth((k - 0.38) / 0.45) : 0),
+    flight: {
+      base: "#a3adb7",
+      tip: "#9ba6b0",
+      shaft: "#c4ccd3",
+      edge: "#f4f4f1",
+      edgeAmount: 0.95,
+      sideEdge: 0.08,
+      tipFringe: 1,
+      second: { base: "#a9b3bd", tip: "#121315", blend: [0.5, 0.62] },
+      down: 0.08,
+      barbs: 210,
+      ragged: 0.04,
+      splits: 0.01,
+      sheen: 0.4,
+      roughness: 0.6,
+      glow: 0.35,
+      light: LIGHT,
+      bowed: true
+    },
+    covert: {
+      base: "#8f99a3",
+      tip: "#b3bcc5",
+      blend: [0.15, 0.85],
+      shaft: "#c2c9d0",
+      shaftAmount: 0.35,
+      edge: "#c9d0d6",
+      edgeAmount: 0.25,
+      sideEdge: 0.4,
+      tipFringe: 0.6,
+      down: 0.3,
+      barbs: 130,
+      ragged: 0.08,
+      splits: 0.015,
+      sheen: 0.55,
+      roughness: 0.66,
+      glow: 0.3,
+      light: LIGHT,
+      bowed: true
+    },
+    tone: (role, k) => (role === "primary" ? smooth((k - 0.38) / 0.45) : 0)
   },
   // A greylag goose: grey-brown, every covert edged pale so the rows read as scallops; grey primaries darkening to
   // their tips.
   goose: {
-    flight: { base: "#6c645b", tip: "#3b352f", shaft: "#cfc6b9", edge: "#d9cfbf", edgeAmount: 0.55, tipFringe: 0.6, second: { base: "#8e959b", tip: "#2a2725", blend: [0.35, 0.85] }, down: 0.08, barbs: 210, ragged: 0.05, splits: 0.012, sheen: 0.45, roughness: 0.6, glow: 0.3, light: LIGHT, bowed: true },
-    covert: { base: "#7c7064", tip: "#6b5f54", shaft: "#cbbfae", shaftAmount: 0.35, edge: "#e6dccb", edgeAmount: 0.9, tipFringe: 1, second: { base: "#8a9096", tip: "#6f757b" }, down: 0.3, barbs: 130, ragged: 0.08, splits: 0.015, sheen: 0.55, roughness: 0.66, glow: 0.25, light: LIGHT, bowed: true },
-    tone: (role, k) => (role === "primary" ? 1 - k * 0.3 : role === "primaryCovert" || role === "alula" ? 1 : role === "lesser" || role === "marginal" ? 0.25 : 0),
+    flight: {
+      base: "#6c645b",
+      tip: "#3b352f",
+      shaft: "#cfc6b9",
+      edge: "#d9cfbf",
+      edgeAmount: 0.55,
+      tipFringe: 0.6,
+      second: { base: "#8e959b", tip: "#2a2725", blend: [0.35, 0.85] },
+      down: 0.08,
+      barbs: 210,
+      ragged: 0.05,
+      splits: 0.012,
+      sheen: 0.45,
+      roughness: 0.6,
+      glow: 0.3,
+      light: LIGHT,
+      bowed: true
+    },
+    covert: {
+      base: "#7c7064",
+      tip: "#6b5f54",
+      shaft: "#cbbfae",
+      shaftAmount: 0.35,
+      edge: "#e6dccb",
+      edgeAmount: 0.9,
+      tipFringe: 1,
+      second: { base: "#8a9096", tip: "#6f757b" },
+      down: 0.3,
+      barbs: 130,
+      ragged: 0.08,
+      splits: 0.015,
+      sheen: 0.55,
+      roughness: 0.66,
+      glow: 0.25,
+      light: LIGHT,
+      bowed: true
+    },
+    tone: (role, k) => (role === "primary" ? 1 - k * 0.3 : role === "primaryCovert" || role === "alula" ? 1 : role === "lesser" || role === "marginal" ? 0.25 : 0)
   },
   // A kestrel: rufous coverts barred dark, blackish primaries with pale fringes, rufous tertials.
   kestrel: {
-    flight: { base: "#3a2d24", tip: "#1d1712", bars: "#5c4838", barring: 7, edge: "#dcc4a0", edgeAmount: 0.45, tipFringe: 0.8, second: { base: "#a2582c", tip: "#7f4324", bars: "#22140b", barring: 5 }, down: 0.08, barbs: 210, ragged: 0.05, splits: 0.012, sheen: 0.45, roughness: 0.6, glow: 0.35, light: LIGHT, bowed: true },
-    covert: { base: "#ad5f2f", tip: "#975029", bars: "#28160b", barring: 2.5, edge: "#e6c49a", edgeAmount: 0.3, tipFringe: 0.5, second: { base: "#4a3a2e", tip: "#2b221b", bars: "#6e5848", barring: 2 }, down: 0.3, barbs: 130, ragged: 0.1, splits: 0.02, sheen: 0.55, roughness: 0.66, glow: 0.3, light: LIGHT, bowed: true, shaftAmount: 0.35 },
+    flight: {
+      base: "#3a2d24",
+      tip: "#1d1712",
+      bars: "#5c4838",
+      barring: 7,
+      edge: "#dcc4a0",
+      edgeAmount: 0.45,
+      tipFringe: 0.8,
+      second: { base: "#a2582c", tip: "#7f4324", bars: "#22140b", barring: 5 },
+      down: 0.08,
+      barbs: 210,
+      ragged: 0.05,
+      splits: 0.012,
+      sheen: 0.45,
+      roughness: 0.6,
+      glow: 0.35,
+      light: LIGHT,
+      bowed: true
+    },
+    covert: {
+      base: "#ad5f2f",
+      tip: "#975029",
+      bars: "#28160b",
+      barring: 2.5,
+      edge: "#e6c49a",
+      edgeAmount: 0.3,
+      tipFringe: 0.5,
+      second: { base: "#4a3a2e", tip: "#2b221b", bars: "#6e5848", barring: 2 },
+      down: 0.3,
+      barbs: 130,
+      ragged: 0.1,
+      splits: 0.02,
+      sheen: 0.55,
+      roughness: 0.66,
+      glow: 0.3,
+      light: LIGHT,
+      bowed: true,
+      shaftAmount: 0.35
+    },
     tone: (role) => (role === "tertial" || role === "primaryCovert" || role === "alula" ? 1 : 0)
   }
 };
@@ -755,6 +1014,8 @@ type Ik = {
   pinned: boolean;
   // The wingbeat's fold, twists, bends, rise and sweep, through two stages of damping.
   soft: number[][];
+  // The stroke's goals this frame, kept to fill in place.
+  goal: number[];
   pin: THREE.Vector3;
   tip: THREE.Vector3;
   epoch: number;
@@ -783,6 +1044,7 @@ const newIk = (): Ik => ({
   liftGoal: 0,
   pinned: false,
   soft: [new Array(8).fill(0), new Array(8).fill(0)],
+  goal: new Array(8).fill(0),
   pin: new THREE.Vector3(),
   tip: new THREE.Vector3(),
   epoch: 0
@@ -853,7 +1115,15 @@ export function Wing() {
     () =>
       [1, -1].map((side) => {
         const to = new THREE.Vector3(-ROOT.x * side, ROOT.y, ROOT.z).sub(NECK);
-        const geometry = boneGeometry(to.length(), (t) => 0.0032 + 0.0035 * bump(t, 0, 0.12) + 0.004 * bump(t, 1, 0.1), (t) => [0.004 * Math.sin(Math.PI * t), 0], 0, 1, 40, 16);
+        const geometry = boneGeometry(
+          to.length(),
+          (t) => 0.0032 + 0.0035 * bump(t, 0, 0.12) + 0.004 * bump(t, 1, 0.1),
+          (t) => [0.004 * Math.sin(Math.PI * t), 0],
+          0,
+          1,
+          40,
+          16
+        );
         return { geometry, turn: new THREE.Quaternion().setFromUnitVectors(X, to.normalize()) };
       }),
     []
@@ -963,16 +1233,16 @@ export function Wing() {
       <KeyLight position={[1.9, 0.12, 1.7]} target={[0, 1, 0]} color="#ffe6cc" intensity={14} angle={0.6} penumbra={1} shadowFar={12} />
       <KeyLight position={[-1.9, 0.12, -1.5]} target={[0, 1, 0]} color="#d6e2ff" intensity={10} angle={0.6} penumbra={1} shadowFar={12} />
       <group ref={carried}>
-      <group ref={neck} position={NECK} visible={xray}>
-        <mesh geometry={ball.geometry} material={ball.material} castShadow />
-        {struts.map((strut, i) => (
-          <mesh key={i} geometry={strut.geometry} material={tissue.bone} quaternion={strut.turn} renderOrder={30} layers={OVERLAY_LAYER} />
-        ))}
-      </group>
-      <group rotation-y={Math.PI}>
-        <WingSide side={1} ik={iks[0]} body={body} materials={materials} tissue={tissue} tone={species.tone} />
-        <WingSide side={-1} ik={iks[1]} body={body} materials={materials} tissue={tissue} tone={species.tone} />
-      </group>
+        <group ref={neck} position={NECK} visible={xray}>
+          <mesh geometry={ball.geometry} material={ball.material} castShadow />
+          {struts.map((strut, i) => (
+            <mesh key={i} geometry={strut.geometry} material={tissue.bone} quaternion={strut.turn} renderOrder={30} layers={OVERLAY_LAYER} />
+          ))}
+        </group>
+        <group rotation-y={Math.PI}>
+          <WingSide side={1} ik={iks[0]} body={body} materials={materials} tissue={tissue} tone={species.tone} />
+          <WingSide side={-1} ik={iks[1]} body={body} materials={materials} tissue={tissue} tone={species.tone} />
+        </group>
       </group>
       <Airflow on={airflow} style={airStyle} />
       {/* Every bird the slider can reach is built during load and only shown or hidden by it: building one as it
@@ -1001,7 +1271,11 @@ const FLOCK = (() => {
     return {
       // A loose V behind the lead: each step out is most of a wingspan to the side and well back, so no two birds'
       // wings can meet however they beat, jostled a little out of true, with some height between neighbours too.
-      at: new THREE.Vector3(side * (Math.ceil(rank / 2) * 1.55 + (random() - 0.5) * 0.4), (rank % 4 < 2 ? 0.15 : -0.15) + (random() - 0.5) * 0.25, -(Math.ceil(rank / 2) * 1.15 - 0.15 + (random() - 0.5) * 0.4)),
+      at: new THREE.Vector3(
+        side * (Math.ceil(rank / 2) * 1.55 + (random() - 0.5) * 0.4),
+        (rank % 4 < 2 ? 0.15 : -0.15) + (random() - 0.5) * 0.25,
+        -(Math.ceil(rank / 2) * 1.15 - 0.15 + (random() - 0.5) * 0.4)
+      ),
       phase: random(),
       drift: random() * Math.PI * 2
     };
@@ -1039,7 +1313,11 @@ function Follower({
       bout.left = bout.on ? 3 + Math.random() * 5 : 1.5 + Math.random() * 4;
     }
     const t = clock.current + place.drift;
-    group.current?.position.set(place.at.x + Math.sin(t * 0.31) * 0.08, place.at.y + heave(t, iks[0], place.phase) + Math.sin(t * 0.47) * 0.12 + Math.sin(t * 1.1 + place.drift) * 0.05, place.at.z + Math.sin(t * 0.23) * 0.1);
+    group.current?.position.set(
+      place.at.x + Math.sin(t * 0.31) * 0.08,
+      place.at.y + heave(t, iks[0], place.phase) + Math.sin(t * 0.47) * 0.12 + Math.sin(t * 1.1 + place.drift) * 0.05,
+      place.at.z + Math.sin(t * 0.23) * 0.1
+    );
   });
   return (
     <group ref={group} position={place.at} visible={shown}>
@@ -1104,14 +1382,8 @@ function WingSide({
     for (const p of plan.plumes) meshes[p.kind].tones.setXY(p.slot, tone(p.role, p.k), p.seed);
     for (const { tones } of meshes) tones.needsUpdate = true;
   }, [plan, meshes, tone]);
-  const arm = useMemo(() => {
-    const built = buildArm(tissue.skin, tissue.bone);
-    // Only the lead is x-rayed; the rest of the flock never shows its bones.
-    if (!lead) built.skin.traverse((part) => {
-      if ((part as THREE.Mesh).material === tissue.bone) part.visible = false;
-    });
-    return built;
-  }, [tissue, lead]);
+  // Only the lead is x-rayed; the rest of the flock never shows its bones, so none are built for it.
+  const arm = useMemo(() => buildArm(tissue.skin, tissue.bone, lead), [tissue, lead]);
   useEffect(
     () => () => {
       meshes.forEach(({ mesh }) => mesh.geometry.dispose());
@@ -1301,12 +1573,20 @@ function WingSide({
       // stages of damping, as muscle and tendon would: each eases into its motion and out of it, so down, bend and up
       // run into one another without a corner anywhere.
       const follow = 1 - Math.exp(-delta * 11);
-      const goal = [s.tuck, s.twist, s.handTwist, s.armLift, s.foreLift, s.handLift, s.raise, s.sweep];
+      const goal = k.goal;
+      goal[0] = s.tuck;
+      goal[1] = s.twist;
+      goal[2] = s.handTwist;
+      goal[3] = s.armLift;
+      goal[4] = s.foreLift;
+      goal[5] = s.handLift;
+      goal[6] = s.raise;
+      goal[7] = s.sweep;
       const [first, second] = k.soft;
-      goal.forEach((g, i) => {
-        first[i] += (g - first[i]) * follow;
+      for (let i = 0; i < 8; i++) {
+        first[i] += (goal[i] - first[i]) * follow;
         second[i] += (first[i] - second[i]) * follow;
-      });
+      }
       tuck = envelope * second[0];
       armTwist = envelope * second[1];
       handTwist = envelope * second[2];
@@ -1375,7 +1655,7 @@ function WingSide({
       wing.current.updateWorldMatrix(true, false);
       const lifting = flow.wings[side === 1 ? 0 : 1];
       const wristWas = work.wrist.copy(lifting.points[2]);
-      pose.joints.forEach((joint, j) => lifting.points[j].copy(joint).applyMatrix4(wing.current!.matrixWorld));
+      for (let j = 0; j < 4; j++) lifting.points[j].copy(pose.joints[j]).applyMatrix4(wing.current.matrixWorld);
       // Up off the wing, and back along it toward the trailing edge, taken across the forearm.
       lifting.up.copy(Z).applyQuaternion(pose.turns[1]).transformDirection(wing.current.matrixWorld);
       lifting.back.set(0, -1, 0).applyQuaternion(pose.turns[1]).transformDirection(wing.current.matrixWorld);
@@ -1424,17 +1704,16 @@ function WingSide({
         // Underneath, the same, mirrored: hung below the underside of the web.
         z = p.under ? membraneUnder(u, v) - clearance : surface + clearance;
         // How far the skin it lies against stands off it, above or below.
-        const skin = (at: number) => (p.under ? -membraneUnder(u, at) : membraneHeight(u, at));
-        const base = skin(v);
+        const base = skinAt(p.under, u, v);
         web(pose, u, 0, 0, work.a3);
         web(pose, u, 1, 0, work.b3);
         const chord = Math.max(0.01, Math.hypot(work.b3.x - work.a3.x, work.b3.y - work.a3.y));
         const toward = (Math.cos(heading) * (work.b3.x - work.a3.x) + Math.sin(heading) * (work.b3.y - work.a3.y)) / chord;
         const arch = KINDS[p.kind].outline.arch ?? 0;
         let need = -Infinity;
-        for (const f of [0.25, 0.5, 0.75, 1]) {
+        for (const f of CLEARANCE_CHECKS) {
           const reachOut = p.length * f;
-          const there = skin(THREE.MathUtils.clamp(v + (reachOut * toward) / chord, 0, 1));
+          const there = skinAt(p.under, u, THREE.MathUtils.clamp(v + (reachOut * toward) / chord, 0, 1));
           need = Math.max(need, Math.atan2(there - base + arch * p.length * f * f + 0.001, reachOut));
         }
         floor = -need;
@@ -1454,7 +1733,10 @@ function WingSide({
       if (p.web) web(pose, p.web[0], p.web[1], z, work.at);
       else along(pose, p.bone, p.t, p.side, z, work.at);
       p.base.set(work.at.x, work.at.y);
-      p.tip.set(Math.cos(heading), Math.sin(heading)).multiplyScalar(p.length * 0.9).add(p.base);
+      p.tip
+        .set(Math.cos(heading), Math.sin(heading))
+        .multiplyScalar(p.length * 0.9)
+        .add(p.base);
       // Turned to its heading in the frame of the bone it grows on. Near a joint the frame is blended half way to the
       // next bone's, as the skin is, so where the arm bends out of the wing's plane the feathers on either side of the
       // joint still lie together rather than splitting into two sheets.
@@ -1466,18 +1748,22 @@ function WingSide({
       // hand turns against the forearm, the feathers between them morph from one to the other with no gap.
       // The fold widens it: folded in, every feather takes much the same frame, and the wing is one closed sheet.
       const reachWidth = 0.75 + 1.8 * (1 - pose.reach[2]);
-      const near = (b: number) => Math.exp(-(((bone + t - (b + 0.5)) / reachWidth) ** 2));
-      let weight = near(0);
+      let weight = nearBone(bone + t, 0, reachWidth);
       work.feather.copy(work.frames[0]);
       for (let b = 1; b < 3; b++) {
-        weight += near(b);
-        work.feather.slerp(work.frames[b], near(b) / weight);
+        const pull = nearBone(bone + t, b, reachWidth);
+        weight += pull;
+        work.feather.slerp(work.frames[b], pull / weight);
       }
       work.feather.multiply(work.spin.setFromAxisAngle(Z, heading));
 
       // The air on it, about its middle, against how it is moving: what blows through the vane lifts and bends it,
       // what blows across it twists it.
-      work.mid.set(0, p.length * 0.55, 0).applyQuaternion(work.spin.setFromAxisAngle(Z, -Math.PI / 2).premultiply(work.feather)).add(work.at).applyMatrix4(placed);
+      work.mid
+        .set(0, p.length * 0.55, 0)
+        .applyQuaternion(work.spin.setFromAxisAngle(Z, -Math.PI / 2).premultiply(work.feather))
+        .add(work.at)
+        .applyMatrix4(placed);
       windAt(work.mid, work.wind);
       if (p.fresh) {
         rel.set(0, 0, 0);

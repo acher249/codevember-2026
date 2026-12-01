@@ -278,6 +278,8 @@ function toSegment(p: any, a: any, b: any): any {
 // The palms' shade and where they stand, on a grid over the patch and past it: this wide, this many to a side.
 const SPAN = PATCH + BEYOND * 2 + 1.6;
 const SPAN_CELLS = 256;
+// The grid's points in a tile along each side, for listing the palms near each tile.
+const TILE = 16;
 
 export function createDesert(N: number, sprays: number) {
   const CELL = PATCH / N;
@@ -584,6 +586,44 @@ export function createDesert(N: number, sprays: number) {
     });
   })().compute(PALM_SITES);
 
+  // The grown palms that can touch each tile of the grid below, listed once a frame, so each point of the grid loops over
+  // the few palms near it instead of every palm standing: with hundreds up, that loop was most of the frame's compute.
+  // A palm is listed for a tile when its test below passes anywhere in the tile, widened by the tile's reach from its
+  // middle, so no point ever misses a palm it would have counted.
+  const TILES = SPAN_CELLS / TILE;
+  const tileCount = instancedArray(TILES * TILES, "uint") as any;
+  const tileList = instancedArray(TILES * TILES * PALM_SITES, "uint") as any;
+  const binPalms = Fn(() => {
+    const tile = int(instanceIndex) as any;
+    const middle = vec2(float(tile.mod(TILES)).add(0.5), float(tile.div(TILES)).add(0.5))
+      .mul(SPAN / TILES)
+      .sub(SPAN / 2) as any;
+    const reach = ((TILE / 2) * (SPAN / SPAN_CELLS) * Math.SQRT2 + 0.001) as number;
+    const n = int(0).toVar();
+    const sun = u.toSun as any;
+    const slant = vec2(sun.x, sun.z).div(max(sun.y, float(0.1))) as any;
+    Loop({ start: int(0), end: int(grownRead.element(0)), type: "int", condition: "<" }, ({ i: k }: any) => {
+      const i = int(grownList.element(k)) as any;
+      const c = crowns.element(i) as any;
+      If(c.w.greaterThan(0), () => {
+        const st = stems.element(i) as any;
+        const foot = palms.element(i).xy as any;
+        const shadow = c.xz.sub(slant.mul(c.y.sub(st.x))) as any;
+        If(
+          length(middle.sub(shadow))
+            .lessThan(c.w.mul(1.1).add(reach))
+            .or(length(middle.sub(c.xz)).lessThan(c.w.mul(1.1).add(reach)))
+            .or(toSegment(middle, foot, shadow).lessThan(st.y.mul(1.6).add(reach))),
+          () => {
+            tileList.element(tile.mul(PALM_SITES).add(n)).assign(uint(i));
+            n.addAssign(1);
+          }
+        );
+      });
+    });
+    tileCount.element(tile).assign(uint(n));
+  })().compute(TILES * TILES);
+
   // The palms' shade on the grid: each crown's shadow round where the sun's ray through its middle meets the ground,
   // dappled between its fronds, and each trunk's from its foot to there; and, for what the water mirrors, how low and
   // how high any crown or trunk stands over each point.
@@ -592,14 +632,15 @@ export function createDesert(N: number, sprays: number) {
     const p = vec2(float(id.mod(SPAN_CELLS)).add(0.5), float(id.div(SPAN_CELLS)).add(0.5))
       .mul(SPAN / SPAN_CELLS)
       .sub(SPAN / 2) as any;
+    const tile = id.div(SPAN_CELLS).div(TILE).mul(TILES).add(id.mod(SPAN_CELLS).div(TILE)) as any;
     const through = float(1).toVar();
     const low = float(10).toVar();
     const high = float(-10).toVar();
     const fronds = float(10).toVar();
     const sun = u.toSun as any;
     const slant = vec2(sun.x, sun.z).div(max(sun.y, float(0.1))) as any;
-    Loop({ start: int(0), end: int(grownRead.element(0)), type: "int", condition: "<" }, ({ i: k }: any) => {
-      const i = int(grownList.element(k)) as any;
+    Loop({ start: int(0), end: int(tileCount.element(tile)), type: "int", condition: "<" }, ({ i: k }: any) => {
+      const i = int(tileList.element(tile.mul(PALM_SITES).add(k))) as any;
       const c = crowns.element(i) as any;
       If(c.w.greaterThan(0), () => {
         const st = stems.element(i) as any;
@@ -747,19 +788,12 @@ export function createDesert(N: number, sprays: number) {
     });
   })().compute(sprays);
 
-  // Lays the dunes out afresh, dry.
-  const reset = () => {
-    const a = (cells.value as THREE.StorageInstancedBufferAttribute).array as Float32Array;
-    const b = (home.value as THREE.StorageInstancedBufferAttribute).array as Float32Array;
-    for (let j = 0; j < N; j++)
-      for (let i = 0; i < N; i++) {
-        const k = j * N + i;
-        const h = homeAt((i + 0.5) * CELL - PATCH / 2, (j + 0.5) * CELL - PATCH / 2);
-        b[k] = h;
-        a.set([h, 0, 0, 0], k * 4);
-      }
-    for (const buffer of [cells, home]) (buffer.value as THREE.StorageInstancedBufferAttribute).needsUpdate = true;
-    // Palm sites, each kept a little way from the others, and back from the rim.
+  // The dunes the wind made, a height to a column, and the palm sites (x, z, growth, seed), each kept a little way from
+  // the others and back from the rim: always the same, so worked out once here, and "Start again" only copies them back
+  // rather than holding the page up working them out again.
+  const homes = new Float32Array(CELLS);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) homes[j * N + i] = homeAt((i + 0.5) * CELL - PATCH / 2, (j + 0.5) * CELL - PATCH / 2);
+  const startSites = (() => {
     const sites: number[][] = [];
     let seed = 7;
     const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
@@ -769,8 +803,20 @@ export function createDesert(N: number, sprays: number) {
       if (sites.every(([a, b]) => Math.hypot(a - x, b - z) > 0.24)) sites.push([x, z]);
     }
     while (sites.length < PALM_SITES) sites.push([0, 0]);
-    const s = (palms.value as THREE.StorageInstancedBufferAttribute).array as Float32Array;
-    sites.forEach(([x, z], k) => s.set([x, z, 0, random()], k * 4));
+    const out = new Float32Array(PALM_SITES * 4);
+    sites.forEach(([x, z], k) => out.set([x, z, 0, random()], k * 4));
+    return out;
+  })();
+
+  // Lays the dunes out afresh, dry.
+  const reset = () => {
+    const a = (cells.value as THREE.StorageInstancedBufferAttribute).array as Float32Array;
+    const b = (home.value as THREE.StorageInstancedBufferAttribute).array as Float32Array;
+    b.set(homes);
+    a.fill(0);
+    for (let k = 0; k < CELLS; k++) a[k * 4] = homes[k];
+    for (const buffer of [cells, home]) (buffer.value as THREE.StorageInstancedBufferAttribute).needsUpdate = true;
+    ((palms.value as THREE.StorageInstancedBufferAttribute).array as Float32Array).set(startSites);
     (palms.value as THREE.StorageInstancedBufferAttribute).needsUpdate = true;
     for (const buffer of [flux, next, sprayAt, sprayVelocity, life, lifeNext]) {
       const attribute = buffer.value as THREE.StorageInstancedBufferAttribute;
@@ -785,7 +831,7 @@ export function createDesert(N: number, sprays: number) {
     const passes = [];
     if (u.recede.value > 0) passes.push(recede, recedePalms);
     for (let k = 0; k < steps; k++) passes.push(flow, update, copy);
-    passes.push(moisten, settle, sprout, clearGrown, frame, shadeOfPalms, shade, spray, ...after);
+    passes.push(moisten, settle, sprout, clearGrown, frame, binPalms, shadeOfPalms, shade, spray, ...after);
     renderer.compute(passes);
     u.frame.value = (u.frame.value + 1) % 100000;
   };

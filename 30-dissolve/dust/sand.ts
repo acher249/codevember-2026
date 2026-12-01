@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- TSL's node types do not model every operator. */
 import * as THREE from "three/webgpu";
-import { Fn, If, PI, clamp, color, cos, cross, dot, exp, float, instanceIndex, instancedArray, int, length, max, mix, mx_noise_float, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, step, texture, uniform, uv, varying, vec2, vec3, vec4 } from "three/tsl";
+import { Fn, If, PI, clamp, color, cos, cross, dot, exp, float, instanceIndex, instancedArray, int, length, max, min, mix, mx_noise_float, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, step, texture, uniform, uv, varying, vec2, vec3, vec4 } from "three/tsl";
 import { lehmer } from "../../shared/engine/random";
 import type { CalendarBuilt } from "../../shared/hub/spaces/calendar";
 import { textPoints } from "../calendar/build";
@@ -36,17 +36,25 @@ const ON_SLAB = Math.round(48000 * SHARE);
 const ON_FRAME = Math.round(9000 * SHARE);
 
 export const MESSAGE_WIDTH = 7.6;
-const MESSAGE = [
+type Line = { text: string; size: number; weight: number; family: "display" | "body"; share: number };
+// The thank-you laid out two ways: in two lines for a wide screen, and in five for a tall one, so its letters can be
+// larger there. Each line's size is a share of the canvas's height, and its share of the grains is set rather than left
+// to its ink, so the small lines get enough to read.
+const WIDE: Line[] = [
   { text: "Thanks for following along", size: 0.2, weight: 800, family: "display", share: 0.7 },
   { text: "30 days, 30 worlds. See you next November.", size: 0.09, weight: 700, family: "body", share: 0.3 }
 ];
+const TALL: Line[] = [
+  { text: "Thanks", size: 0.15, weight: 800, family: "display", share: 0.19 },
+  { text: "for following", size: 0.15, weight: 800, family: "display", share: 0.3 },
+  { text: "along", size: 0.15, weight: 800, family: "display", share: 0.19 },
+  { text: "30 days, 30 worlds.", size: 0.07, weight: 700, family: "body", share: 0.14 },
+  { text: "See you next November.", size: 0.07, weight: 700, family: "body", share: 0.18 }
+];
 
-// Points over the message's letters, MESSAGE_WIDTH across and centred, read from type drawn at twice the size the shared
-// helper draws it, so each stroke is sampled finely; each line given its own share of the grains (by ink alone the small
-// line would get a sixth of them and not read). Also its extent, half across and half high.
-function messagePoints(count: number) {
-  const W = 2048;
-  const H = 512;
+// Points over the message's letters, MESSAGE_WIDTH across the canvas and centred, read from type drawn large enough that
+// each stroke is sampled finely. Also how far its ink reaches, half across and half high.
+function messagePoints(lines: Line[], W: number, H: number, count: number) {
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
@@ -56,10 +64,10 @@ function messagePoints(count: number) {
   ctx.fillStyle = "#fff";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  const total = MESSAGE.reduce((a, l) => a + l.size * 1.2, 0);
+  const total = lines.reduce((a, l) => a + l.size * 1.2, 0);
   let y = (H - total * H) / 2;
   const bands: number[] = [];
-  for (const l of MESSAGE) {
+  for (const l of lines) {
     const px = l.size * H;
     ctx.font = `${l.weight} ${Math.round(px)}px ${families[l.family]}`;
     ctx.fillText(l.text, W / 2, y + px * 0.6);
@@ -68,17 +76,21 @@ function messagePoints(count: number) {
   }
   const data = ctx.getImageData(0, 0, W, H).data;
   canvas.width = canvas.height = 0;
-  const inked: number[][] = MESSAGE.map(() => []);
+  const inked: number[][] = lines.map(() => []);
   for (let i = 0; i < W * H; i++) if (data[i * 4 + 3] > 140) inked[bands.findIndex((b) => Math.floor(i / W) < b)]?.push(i);
   const scale = MESSAGE_WIDTH / W;
   const out = new Float32Array(count * 2);
-  let half = { x: 0, y: 0 };
+  const half = { x: 0, y: 0 };
   for (let k = 0; k < count; k++) {
-    const line = Math.random() < MESSAGE[0].share ? inked[0] : inked[1];
+    let pick = Math.random();
+    let n = 0;
+    while (n < lines.length - 1 && pick > lines[n].share) pick -= lines[n++].share;
+    const line = inked[n];
     const i = line.length ? line[Math.floor(Math.random() * line.length)] : 0;
     out[k * 2] = ((i % W) + Math.random() - W / 2) * scale;
     out[k * 2 + 1] = (H / 2 - Math.floor(i / W) - Math.random()) * scale;
-    half = { x: Math.max(half.x, Math.abs(out[k * 2])), y: Math.max(half.y, Math.abs(out[k * 2 + 1])) };
+    half.x = Math.max(half.x, Math.abs(out[k * 2]));
+    half.y = Math.max(half.y, Math.abs(out[k * 2 + 1]));
   }
   return { points: out, half };
 }
@@ -213,16 +225,41 @@ export function createSand(built: CalendarBuilt) {
 
   // Each grain's place in the thank-you (about where the month's middle is, added in the pass), and its size: most fine, a
   // few crumbs.
-  const { points: words, half: messageHalf } = messagePoints(count);
+  // Both layouts kept, the wide one sent up to begin with; `layout` sends the other when the screen asks for it.
+  const layouts = [messagePoints(WIDE, 2048, 512, count), messagePoints(TALL, 1024, 1024, count)];
+  const sizes = new Float32Array(count);
+  const depths = new Float32Array(count);
   for (let k = 0; k < count; k++) {
     const crumb = random() < 0.05;
-    const size = crumb ? 0.026 + random() * 0.02 : 0.012 + 0.01 * random() ** 2;
-    goal.set([words[k * 2], words[k * 2 + 1], (random() - 0.5) * 0.012, size], k * 4);
+    sizes[k] = crumb ? 0.026 + random() * 0.02 : 0.012 + 0.01 * random() ** 2;
+    depths[k] = (random() - 0.5) * 0.012;
   }
+  const messageHalf = { x: 0, y: 0 };
+  let laidTall = -1;
+  const fill = (tall: boolean) => {
+    const { points, half } = layouts[tall ? 1 : 0];
+    for (let k = 0; k < count; k++) {
+      goal[k * 4] = points[k * 2];
+      goal[k * 4 + 1] = points[k * 2 + 1];
+      goal[k * 4 + 2] = depths[k];
+      goal[k * 4 + 3] = sizes[k];
+    }
+    messageHalf.x = half.x;
+    messageHalf.y = half.y;
+    laidTall = tall ? 1 : 0;
+  };
+  fill(false);
 
   const homes = instancedArray(home, "vec4") as any;
   const looks = instancedArray(look, "vec4") as any;
   const goals = instancedArray(goal, "vec4") as any;
+  // The message in five lines (a tall screen) or two, sent up only when that changes.
+  const layout = (tall: boolean) => {
+    if (laidTall === (tall ? 1 : 0)) return;
+    fill(tall);
+    u.messageHalf.value.set(messageHalf.x, messageHalf.y);
+    goals.value.needsUpdate = true;
+  };
   // Where each grain is (w: 1 once free) and how it moves (w: when it came free); where a flight home set out from.
   const pos = instancedArray(count, "vec4") as any;
   const vel = instancedArray(count, "vec4") as any;
@@ -259,6 +296,7 @@ export function createSand(built: CalendarBuilt) {
     toFrame: uniform(new THREE.Matrix4()),
     // How much larger than as laid out (MESSAGE_WIDTH across) the message is written, to fill the view.
     messageScale: uniform(1),
+    messageHalf: uniform(new THREE.Vector2()),
     // A click on the message: when, and where in it as laid out; and how hard loose dust is kept off the standing letters.
     burstAt: uniform(1e9),
     burstXY: uniform(new THREE.Vector2()),
@@ -267,6 +305,7 @@ export function createSand(built: CalendarBuilt) {
     // How much of the world one pixel covers where the message hangs, for the letters' grains to be a pixel or two.
     pixel: uniform(0.01)
   };
+  u.messageHalf.value.set(messageHalf.x, messageHalf.y);
   const clock = u.clock as any;
 
   const update = Fn(() => {
@@ -296,7 +335,8 @@ export function createSand(built: CalendarBuilt) {
       // Nothing to work out on a piece that stands, or before its front has set off.
       If(B.w.greaterThan(0.5).and(B.w.lessThan(1.5)).and(A.z.greaterThan(-5)), () => {
         const d = far();
-        If(d.lessThan(A.z), () => {
+        // Past `cut` (kept in the frame's spare corner) a piece was out of view when it went: its grains stay parked.
+        If(d.lessThan(min(A.z, table.element(piece.mul(ROW).add(2)).w)), () => {
         const world = home();
         const out = normalize(xy.sub(A.xy).add(vec2(1e-4, 0))) as any;
         const outWorld = normalize(column(2).mul(out.x).add(column(3).mul(out.y)).add(vec3(0, 1e-5, 0))) as any;
@@ -371,7 +411,7 @@ export function createSand(built: CalendarBuilt) {
         // The loose dust kept off the standing letters: pushed back or forward out of a slab round them, so nothing drifts
         // across the words.
         const fromWords = (u.toFrame as any).mul(vec4(q, 1)).xyz as any;
-        const half = vec2(messageHalf.x, messageHalf.y).mul(u.messageScale).add(0.25) as any;
+        const half = u.messageHalf.mul(u.messageScale).add(0.25) as any;
         const over = float(1).sub(smoothstep(half.x.mul(0.85), half.x, fromWords.x.abs())).mul(float(1).sub(smoothstep(half.y.mul(0.85), half.y, fromWords.y.abs()))) as any;
         const depth = float(1).sub(smoothstep(0.3, 0.9, fromWords.z.abs())) as any;
         const facing = normalize((u.frame as any).mul(vec4(0, 0, 1, 0)).xyz) as any;
@@ -582,6 +622,7 @@ export function createSand(built: CalendarBuilt) {
     count,
     u,
     messageHalf,
+    layout,
     update,
     warm,
     rest,

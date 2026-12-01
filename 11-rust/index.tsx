@@ -42,11 +42,7 @@ function Float() {
   useFrame(({ camera }, delta) => {
     drift.clock += Math.min(delta, 0.05);
     const t = drift.clock;
-    drift.next.set(
-      Math.sin(t * 0.31) * 0.026 + Math.sin(t * 0.73 + 1.3) * 0.008,
-      Math.sin(t * 0.43 + 0.6) * 0.017 + Math.sin(t * 0.97 + 2.1) * 0.006,
-      Math.sin(t * 0.23 + 2.4) * 0.02
-    );
+    drift.next.set(Math.sin(t * 0.31) * 0.026 + Math.sin(t * 0.73 + 1.3) * 0.008, Math.sin(t * 0.43 + 0.6) * 0.017 + Math.sin(t * 0.97 + 2.1) * 0.006, Math.sin(t * 0.23 + 2.4) * 0.02);
     camera.position.sub(drift.last).add(drift.next);
     drift.last.copy(drift.next);
   });
@@ -74,11 +70,9 @@ function Scene() {
       {/* And more, far out over the horizon, specks: some high, some skimming low over the sea. */}
       <Birds count={110} near={230} far={380} salt={1} />
       <Birds count={90} near={240} far={380} low={0.6} high={2.6} salt={2} />
-      <Scan
-      url="/assets/11-rust/pipe.spz"
-        framing={POST}
-        core={{ radius: 0.05, height: 1.4, offset: [0.024, -0.007], color: "#4a2a1e" }}
-      />
+      {/* The post cut offline: pipe.spz through crop(), its fade baked into each splat's opacity, so it loads as it will be
+          drawn, a third of the download and no crop at load. Checked value for value against crop(pipe.spz). */}
+      <Scan url="/assets/11-rust/pipe-cropped.spz" cropped framing={POST} core={{ radius: 0.05, height: 1.4, offset: [0.024, -0.007], color: "#4a2a1e" }} />
     </>
   );
 }
@@ -86,7 +80,13 @@ function Scene() {
 const rust: DayDefinition = {
   // Opens close on the post, the knotted wire at the right, and stays near there: the beach is one photograph, and only
   // looks right from close to where it was taken.
-  camera: { position: [0.138, 1.265, 0.699], target: [-0.043, 1.16, 0.013], fov: 34, limits: { turn: { left: 0, right: 20, up: 8, down: 1 }, move: { left: 0.035, right: 0.185, down: 0.1, up: 0.04, nearer: 0.545, further: 0.22 }, ahead: 0.4, closest: 0.16 }, phone: { position: [0.25, 1.235, 1.03], target: [0.024, 1.1, -0.007] } },
+  camera: {
+    position: [0.138, 1.265, 0.699],
+    target: [-0.043, 1.16, 0.013],
+    fov: 34,
+    limits: { turn: { left: 0, right: 20, up: 8, down: 1 }, move: { left: 0.035, right: 0.185, down: 0.1, up: 0.04, nearer: 0.545, further: 0.22 }, ahead: 0.4, closest: 0.16 },
+    phone: { position: [0.25, 1.235, 1.03], target: [0.024, 1.1, -0.007] }
+  },
   extents: { centre: [0, 0.8, 0], radius: 8, floor: 0.05, color: "#ffd9b0" },
   // Splats draw without depth, so the depth-based passes have nothing to work with.
   passes: { haze: false, bounce: false, sideBlur: { from: 0.68, to: 0.92, amount: 3.2, left: { from: 0.34, to: 0.04, strength: 0.7 } } },

@@ -16,10 +16,13 @@ const set = (patch: Partial<ReturnState>) => {
 };
 
 export const returnState = () => state;
+// Where the day being left was entered from: the 3D calendar, through its window, or the page. Only from the 3D calendar
+// is the way back the long one; from the page the calendar button just goes, as it was come by.
+export const entry = { from: "2d" as "2d" | "3d" };
 // Whether a day is up and able to make the move back. If not, the calendar button just goes.
 export const setReturnReady = (ready: boolean) => set({ ready });
 export const requestReturn = (posing = false) => {
-  if (state.phase !== "idle" || !state.ready) return false;
+  if (state.phase !== "idle" || !state.ready || (entry.from !== "3d" && !posing)) return false;
   set({ phase: "settling", posing });
   return true;
 };

@@ -26,8 +26,11 @@ export const sun = {
 // How many frames everything that throws light has been still. While it moves, or just after, the light is worked out
 // again each frame; once all is still, the map from the last frame is kept, which is most of the cost of the scene saved.
 export const stillness = { frames: 0 };
+// Shadows drawn only when asked: whatever stirs the light asks for them too, before the frame it moved in is drawn.
+const keptShadows = new Set<THREE.LightShadow>();
 export const stir = () => {
   stillness.frames = 0;
+  for (const shadow of keptShadows) shadow.needsUpdate = true;
 };
 const STILL_ENOUGH = 3;
 export const lightIsStill = () => stillness.frames > STILL_ENOUGH;
@@ -84,7 +87,11 @@ export function causticAt(p: any) {
 
 // The light a surface of this albedo gives back from the caustics, matched to what the sun gives a lambertian surface.
 export function causticLight(albedo: any, at: any = positionWorld) {
-  return causticAt(at).mul(albedo).mul(sun.colour).mul(sun.power).mul(1 / Math.PI) as any;
+  return causticAt(at)
+    .mul(albedo)
+    .mul(sun.colour)
+    .mul(sun.power)
+    .mul(1 / Math.PI) as any;
 }
 
 // Ray helpers, for tracers. Directions are unit length.
@@ -185,8 +192,16 @@ export function Caustics({
       const cross2 = (a: any, b: any) => abs(a.x.mul(b.y).sub(a.y.mul(b.x)));
       const areaBefore = cross2(dFdx(before), dFdy(before));
       const areaAfter = cross2(dFdx(landed.xz), dFdy(landed.xz));
-      const bright = min(areaBefore.div(max(areaAfter, 1e-9)), limit).mul(landed.w).mul(strength).mul(gain) as any;
-      material.colorNode = vec4(vec3(...band.colour).mul(tint).mul(bright), 1);
+      const bright = min(areaBefore.div(max(areaAfter, 1e-9)), limit)
+        .mul(landed.w)
+        .mul(strength)
+        .mul(gain) as any;
+      material.colorNode = vec4(
+        vec3(...band.colour)
+          .mul(tint)
+          .mul(bright),
+        1
+      );
       const mesh = new THREE.Mesh(geometry, material);
       mesh.frustumCulled = false;
       return mesh;
@@ -288,23 +303,38 @@ export function Sun({
     l.shadow.bias = -0.0003;
     l.shadow.normalBias = 0.01;
     l.shadow.radius = 1.5;
+    // The shadows are drawn again only when something stirs the light: they change only when a piece or the sun moves,
+    // and the ones kept the rest of the time are the very same.
+    l.shadow.autoUpdate = false;
     return l;
   }, [pool]);
+
+  useEffect(() => {
+    keptShadows.add(light.shadow);
+    return () => void keptShadows.delete(light.shadow);
+  }, [light]);
 
   useEffect(() => {
     const size = tier === "low" ? 1024 : 2048;
     light.shadow.mapSize.set(size, size);
     light.shadow.map?.dispose();
     light.shadow.map = null;
+    light.shadow.needsUpdate = true;
   }, [light, tier]);
 
+  // Made once rather than each frame: a colour read from a string, and the sun's last direction, are the only things
+  // this would otherwise make and throw away sixty times a second.
+  const tint = useMemo(() => new THREE.Color(colour), [colour]);
+  const before = useMemo(() => new THREE.Vector3(), []);
+
   useFrame(() => {
-    const before = sun.dir.value.clone();
+    before.copy(sun.dir.value);
     aimSun(follow?.current.elevation ?? elevation, follow?.current.azimuth ?? azimuth);
-    if (before.distanceToSquared(sun.dir.value) > 1e-10) stir();
-    sun.colour.value.set(colour);
+    // Any turn of the sun at all, so that the shadows kept are never a moment behind it.
+    if (!before.equals(sun.dir.value)) stir();
+    sun.colour.value.copy(tint);
     sun.power.value = power;
-    light.color.set(colour);
+    light.color.copy(tint);
     light.intensity = direct ? power : 0;
     const c = field.centre.value;
     light.target.position.set(c.x, 0, c.y);

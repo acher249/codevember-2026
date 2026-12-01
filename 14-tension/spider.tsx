@@ -28,6 +28,9 @@ const LENGTH = [1, 0.92, 0.62, 0.84];
 const AIM = [22, 52, 105, 152].map((d) => (d * Math.PI) / 180);
 // How far out each foot rests, as a fraction of its leg.
 const SPAN = [0.84, 0.8, 0.74, 0.84];
+// How each leg segment tapers, and the segments that carry spines: made once, not each frame for each leg.
+const TAPER = [1.15, 1, 0.85, 0.8, 0.55, 0.38];
+const SPINED = [1, 3, 4];
 
 type Kind = { golden: boolean; body: number; leg: number; thick: number };
 const kindOf = (look: Look): Kind => (look.spider === "golden" ? { golden: true, body: 0.2, leg: 0.56, thick: 0.6 } : { golden: false, body: 0.13, leg: 0.28, thick: 1 });
@@ -293,7 +296,10 @@ export function Spider({ web, look, active }: { web: Web; look: Look; active: bo
       m: new THREE.Matrix4(),
       s: new THREE.Vector3(),
       y: new THREE.Vector3(0, 1, 0),
-      z: new THREE.Vector3(0, 0, 1)
+      z: new THREE.Vector3(0, 0, 1),
+      // Reused each frame rather than made anew: legs in the air per set, and one leg's segment lengths.
+      swinging: [0, 0],
+      L: new Array<number>(SEGMENTS.length).fill(0)
     }),
     []
   );
@@ -432,7 +438,8 @@ export function Spider({ web, look, active }: { web: Web; look: Look; active: bo
     up.copy(s3.z);
     right.crossVectors(s.heading, up).normalize();
     // Lower as it runs, and dipping a touch each time a set of legs is in the air.
-    const lifted = s.legs.filter((leg) => leg.swing >= 0).length;
+    let lifted = 0;
+    for (const leg of s.legs) if (leg.swing >= 0) lifted++;
     s.dip += (lifted / 4 - s.dip) * (1 - Math.exp(-delta * 25));
     const lift = body * (0.32 - Math.min(1, s.speed / top) * 0.08 - s.dip * 0.035);
     basis.makeBasis(right, s.heading, up);
@@ -444,7 +451,8 @@ export function Spider({ web, look, active }: { web: Web; look: Look; active: bo
     parts.abdomen.rotation.x = Math.sin(s.time * 1.3) * 0.03;
 
     // The legs.
-    const swinging = [0, 0];
+    const swinging = s3.swinging;
+    swinging[0] = swinging[1] = 0;
     s.legs.forEach((leg) => leg.swing >= 0 && swinging[leg.set]++);
     let slot = 0;
     const bone = (from: THREE.Vector3, to: THREE.Vector3, r: number, joint: boolean) => {
@@ -515,7 +523,8 @@ export function Spider({ web, look, active }: { web: Web; look: Look; active: bo
       // The joints, solved in the plane through hip, foot and the body's up: the coxa out, the femur up to a high
       // knee, the patella and tibia down, the metatarsus and tarsus steeply to the foot. Lengths never change: a foot
       // out of reach straightens the leg toward it rather than stretching it.
-      const L = SEGMENTS.map((f) => f * length);
+      const L = s3.L;
+      for (let n = 0; n < SEGMENTS.length; n++) L[n] = SEGMENTS[n] * length;
       across.subVectors(leg.foot, hip);
       const rise = across.dot(up);
       across.addScaledVector(up, -rise);
@@ -561,7 +570,7 @@ export function Spider({ web, look, active }: { web: Web; look: Look; active: bo
       at2(ax + (fx - ax) * mt, ay + (fy - ay) * mt + L[5] * 0.15, joints[5]);
       at2(fx, fy, joints[6]);
       const r = body * 0.055 * thick;
-      const taper = [1.15, 1, 0.85, 0.8, 0.55, 0.38];
+      const taper = TAPER;
       // The golden silk spider's tibiae carry tufts of dark hair.
       for (let n = 0; n < 6; n++) bone(joints[n], joints[n + 1], r * taper[n] * (golden && n === 3 ? 1.7 : 1), n > 0);
       // Spines stand out from the leg, up and to either side, raked toward the foot; the claw curls under at the tip.
@@ -570,12 +579,16 @@ export function Spider({ web, look, active }: { web: Web; look: Look; active: bo
         q.setFromUnitVectors(s3.y, dir.normalize());
         parts.spines.setMatrixAt(spine++, m.compose(base, q, s3.s.set(width, length, width)));
       };
-      for (const n of [1, 3, 4]) {
+      for (const n of SPINED) {
         d.subVectors(joints[n + 1], joints[n]).normalize();
         for (let k = 0; k < 3; k++) {
           const at = (k + 1) / 4;
           s3.b.lerpVectors(joints[n], joints[n + 1], at);
-          s3.a.copy(d).multiplyScalar(0.6).addScaledVector(up, 0.55).addScaledVector(across, (k % 2 ? 0.45 : -0.45));
+          s3.a
+            .copy(d)
+            .multiplyScalar(0.6)
+            .addScaledVector(up, 0.55)
+            .addScaledVector(across, k % 2 ? 0.45 : -0.45);
           spike(s3.b, s3.a, r * taper[n] * (golden ? 2.6 : 3.4), r * taper[n] * 0.16);
         }
       }

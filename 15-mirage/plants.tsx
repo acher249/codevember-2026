@@ -6,6 +6,7 @@ import * as THREE from "three/webgpu";
 import {
   abs,
   attribute,
+  bool,
   instancedArray,
   vec4,
   cameraPosition,
@@ -196,11 +197,19 @@ export function Grass({ desert, count }: { desert: Desert; count: number }) {
             const water = inside.select(desert.cells.element(k).y, float(0)) as any;
             const height = tall.add(water.mul(1.2)).mul(float(1).sub(smoothstep(0.015, 0.03, water))) as any;
             const arch = mix(byKind4(kind, GRASS.archLow), byKind4(kind, GRASS.archHigh), hash(seed.add(6.2))).mul(stem.select(float(0.25), float(1))) as any;
-            const base = inside.select(sandBetween(desert, p).x, homeNode(p)) as any;
-            const lit = inside.select(desert.light.element(k).x, desert.palmShade(p)) as any;
-            blades.element(id.mul(2)).assign(vec4(p, base, height));
-            blades.element(id.mul(2).add(1)).assign(vec4(kind.add(stem.select(float(8), float(0))).add(flower.select(float(16), float(0))), arch, lit, moist));
-            listing.keep(id, height.greaterThan(0.0005).and(inView(vec3(p.x, base.add(height.mul(0.5)), p.y), height.add(0.03))));
+            const base = inside.select(sandBetween(desert, p).x, homeNode(p)).toVar() as any;
+            const drawn = height
+              .greaterThan(0.0005)
+              .and(inView(vec3(p.x, base.add(height.mul(0.5)), p.y), height.add(0.03)))
+              .toVar() as any;
+            listing.keep(id, drawn);
+            // A blade left off the list is never drawn, so nothing reads its record: write it, and find the palms' and
+            // clouds' shade on it, only for the listed ones.
+            If(listing.listed ? drawn : bool(true), () => {
+              const lit = inside.select(desert.light.element(k).x, desert.palmShade(p)) as any;
+              blades.element(id.mul(2)).assign(vec4(p, base, height));
+              blades.element(id.mul(2).add(1)).assign(vec4(kind.add(stem.select(float(8), float(0))).add(flower.select(float(16), float(0))), arch, lit, moist));
+            });
           });
         });
       });

@@ -95,8 +95,8 @@ function onSand(ray: THREE.Ray) {
 // How far off whatever is in the middle of the view stands, read from the finished frame's depth: palms, animals, grass
 // and water included, which a ray against the sand alone passes through. Nine points round the middle, the median of
 // them, so a single blade crossing it doesn't steal the focus. Read back a frame or two late, which the easing hides.
-function useLookingAt(gl: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera) {
-  const probe = useMemo(() => ({ out: instancedArray(1, "float"), near: uniform(0.05), far: uniform(400), pass: null as any, seen: null as number | null, busy: false }), []);
+function useLookingAt(gl: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera, blurred: { current: boolean }) {
+  const probe = useMemo(() => ({ out: instancedArray(1, "float"), near: uniform(0.05), far: uniform(400), pass: null as any, seen: null as number | null, busy: false, warm: false, round: 0 }), []);
   useEffect(
     () =>
       overlayLink.listen((depth) => {
@@ -114,18 +114,28 @@ function useLookingAt(gl: THREE.WebGPURenderer, camera: THREE.PerspectiveCamera)
           });
           probe.out.element(0).assign(median);
         })().compute(1);
+        probe.warm = false;
       }),
     [probe]
   );
   useFrame(() => {
     if (!probe.pass) return;
+    // Without depth of field (the Low tier) nothing reads the focus, so neither the probe nor its readback is worth running
+    // each frame. Each new probe still runs and reads back once, as soon as it is built (behind the loader, or behind the
+    // post stack's own rebuild), so its pipeline is ready and turning depth of field on later compiles nothing.
+    if (!blurred.current && probe.warm) return;
     probe.near.value = camera.near;
     probe.far.value = camera.far;
     gl.compute(probe.pass);
     if (probe.busy) return;
     probe.busy = true;
+    probe.warm = true;
+    const round = probe.round;
     (gl.getArrayBufferAsync(probe.out.value as any) as Promise<ArrayBuffer>)
-      .then((buffer) => (probe.seen = new Float32Array(buffer)[0]))
+      // A reading begun before the focus was last started afresh is stale: drop it.
+      .then((buffer) => {
+        if (blurred.current && round === probe.round) probe.seen = new Float32Array(buffer)[0];
+      })
       .catch(() => {})
       .finally(() => (probe.busy = false));
   });
@@ -140,7 +150,13 @@ function Scene() {
   const gl = useThree((state) => state.gl) as unknown as THREE.WebGPURenderer;
   const camera = useThree((state) => state.camera) as THREE.PerspectiveCamera;
   const scene = useThree((state) => state.scene);
-  const looking = useLookingAt(gl, camera);
+  // Whether the post stack draws a depth of field at all: not on the Low tier, nor without WebGPU, where the post stack
+  // runs as Low whatever the tier.
+  const blurred = useRef(false);
+  useEffect(() => {
+    blurred.current = tier !== "low" && Boolean((gl.backend as { isWebGPUBackend?: boolean }).isWebGPUBackend);
+  }, [tier, gl]);
+  const looking = useLookingAt(gl, camera, blurred);
   // The simulation is sized once, by the tier the visit starts on: when Auto steps the quality down a few seconds in, only
   // the grains, grass and steps change, so the sand and whatever has been made of it carry on rather than starting over.
   const size = useRef({ columns: detail.columns, sprays: detail.sprays }).current;
@@ -301,6 +317,10 @@ function Scene() {
       .finally(() => (r.busy = false));
   });
   const wet = useRef({ level: 0, set: 0 });
+  // Kept from frame to frame, so the frame loop makes nothing new for the collector to clear up.
+  // Whether the focus was being kept last frame, to tell when depth of field has just turned on.
+  const focusing = useRef(false);
+  const scratch = useMemo(() => ({ move: new THREE.Vector2(), ray: new THREE.Ray(), ahead: new THREE.Vector3() }), []);
 
   useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 1 / 20);
@@ -310,11 +330,12 @@ function Scene() {
     const h = hand.current;
     // The hand's speed, smoothed, in metres a frame at sixty frames a second.
     const scale = 1 / 60 / Math.max(delta, 1e-3);
-    h.velocity.lerp(new THREE.Vector2((h.at.x - h.last.x) * scale, (h.at.z - h.last.z) * scale).clampLength(0, 0.05), 0.5);
+    h.velocity.lerp(scratch.move.set((h.at.x - h.last.x) * scale, (h.at.z - h.last.z) * scale).clampLength(0, 0.05), 0.5);
     h.last.copy(h.at);
     const u = desert.u;
     u.hand.value.set(h.at.x, h.at.z, 0.2, h.held ? 1 : 0);
-    u.handVelocity.value.copy(h.held ? h.velocity : new THREE.Vector2());
+    if (h.held) u.handVelocity.value.copy(h.velocity);
+    else u.handVelocity.value.set(0, 0);
     u.toSun.value.copy(world.toSun.value);
     u.gust.value = 0.5 + 0.5 * Math.sin(performance.now() / 2300) * Math.sin(performance.now() / 5100);
     // Per second: metres of sand turned to water at the hand's middle; metres of water turned back to sand, shallow and
@@ -364,17 +385,30 @@ function Scene() {
     }
 
     // Focus like an eye: on the hand while it works the sand, otherwise on whatever is in the middle of the view, the
-    // sand or the dunes beyond, refocusing smoothly as the view moves.
+    // sand or the dunes beyond, refocusing smoothly as the view moves. Only where there is a depth of field to focus.
     if (h.held) h.focus.copy(h.at);
-    const centre = new THREE.Ray(camera.position.clone(), camera.getWorldDirection(new THREE.Vector3()));
-    // Until the frame's depth is first read, a ray against the sand and dunes stands in.
-    const seen = h.held ? h.focus : looking.seen === null ? (onSand(centre) ?? onDunes(centre)) : null;
-    const target = seen ? camera.position.distanceTo(seen) : looking.seen !== null && !h.held ? Math.min(looking.seen, 30) : 30;
-    h.focusDistance += (Math.max(0.3, target) - h.focusDistance) * (1 - Math.exp(-delta * 5));
-    focusDistance.value = h.focusDistance;
-    // As through a lens, the sharp band widens with distance: close up the blur is strong, and a wide view stays sharp
-    // with only its far edges soft.
-    focusBlur.value = 2.6 * THREE.MathUtils.clamp(1.4 / h.focusDistance, 0.25, 1);
+    // Depth of field just turned on (a tier picked above Low): forget any old reading, and below take the focus at once
+    // from the ray against the sand and dunes rather than easing in from wherever it was left.
+    const starting = blurred.current && !focusing.current;
+    focusing.current = blurred.current;
+    if (starting) {
+      looking.seen = null;
+      looking.round++;
+    }
+    if (blurred.current) {
+      // Until the frame's depth is first read, a ray against the sand and dunes stands in.
+      let seen: THREE.Vector3 | null = h.held ? h.focus : null;
+      if (!h.held && looking.seen === null) {
+        const centre = scratch.ray.set(camera.position, camera.getWorldDirection(scratch.ahead));
+        seen = onSand(centre) ?? onDunes(centre);
+      }
+      const target = seen ? camera.position.distanceTo(seen) : looking.seen !== null && !h.held ? Math.min(looking.seen, 30) : 30;
+      h.focusDistance = starting ? Math.max(0.3, target) : h.focusDistance + (Math.max(0.3, target) - h.focusDistance) * (1 - Math.exp(-delta * 5));
+      focusDistance.value = h.focusDistance;
+      // As through a lens, the sharp band widens with distance: close up the blur is strong, and a wide view stays sharp
+      // with only its far edges soft.
+      focusBlur.value = 2.6 * THREE.MathUtils.clamp(1.4 / h.focusDistance, 0.25, 1);
+    }
     if (process.env.NODE_ENV !== "production")
       Object.assign(globalThis, {
         __desert: { desert, hand: h, camera, gl, orbitPoint, oasis, scene }

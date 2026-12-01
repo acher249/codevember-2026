@@ -35,6 +35,13 @@ export function buildField() {
   const clock = uniform(0);
   // How much is burning, 0 to 1, flickering: the warm light every surface left catches from it.
   const blaze = uniform(0);
+  // What was in view when the fire was lit, in the month's plane (x0, y0, x1, y1): only that burns; the rest, unseen,
+  // goes at once. Everything while no fire is lit.
+  const view = uniform(new THREE.Vector4(-1e4, -1e4, 1e4, 1e4));
+  const inView = (q: any) => {
+    const r = view as any;
+    return q.x.greaterThan(r.x).and(q.x.lessThan(r.z)).and(q.y.greaterThan(r.y)).and(q.y.lessThan(r.w)) as any;
+  };
   // From the world into the month's plane.
   const toGroup = uniform(new THREE.Matrix4());
   // Each fire: where it was lit (x, y), when (z), and whether it is lit at all (w).
@@ -102,7 +109,7 @@ export function buildField() {
       .add(vec3(1.0, 0.45, 0.14).mul(near.mul(0.34)))
       .mul(flicker)
       .add(vec3(1.0, 0.45, 0.16).mul((blaze as any).mul(0.14).mul(char.oneMinus()))) as any;
-    return { d, toast, char, tint, glow, there: d.lessThan(0) as any };
+    return { d, toast, char, tint, glow, there: d.lessThan(0).and(inView(q)) as any };
   };
 
   // A material set burning: a copy of the hub's own, with its colour charred by the field, the fire's light added, and cut
@@ -139,7 +146,7 @@ export function buildField() {
     m.positionNode = vec3(p.xy.mul(heat.mul(out).mul(-0.08).add(1)), p.z.add(lift)) as any;
   };
 
-  return { clock, blaze, toGroup, fires, list, field, fieldAt, ramp, surface, alight, curl };
+  return { clock, blaze, view, inView, toGroup, fires, list, field, fieldAt, ramp, surface, alight, curl };
 }
 
 export type Field = ReturnType<typeof buildField>;

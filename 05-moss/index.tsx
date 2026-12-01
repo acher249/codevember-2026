@@ -610,7 +610,7 @@ function Stone({ spec, materials, shells, sprigs, gravity, quality }: { spec: St
   );
 
   const camera = useThree((three) => three.camera);
-  const fibres = useRef<{ geometry: THREE.InstancedBufferGeometry; made: number } | null>(null);
+  const fibres = useRef<{ geometry: THREE.InstancedBufferGeometry; made: number; bounds: THREE.Sphere; reach: number } | null>(null);
 
   // Moss grows on whatever faces up now, and dies back slowly on whatever has been turned under.
   const heldGravity = useRef(1);
@@ -665,6 +665,9 @@ function Stone({ spec, materials, shells, sprigs, gravity, quality }: { spec: St
       const at = rigid.translation();
       const distance = Math.hypot(at.x - camera.position.x, at.y - camera.position.y, at.z - camera.position.z);
       stood.geometry.instanceCount = Math.max(0, Math.floor(stood.made * Math.min(1, Math.pow(7 / Math.max(distance, 1), 1.6))));
+      // What a fibre can reach past the rock: its height, lean, sway and width (under 0.14 together) and, far off, the
+      // pixel-wide floor on its width (0.00085 a metre).
+      stood.bounds.radius = stood.reach + 0.16 + distance * 0.001;
     }
   });
 
@@ -678,10 +681,14 @@ function Stone({ spec, materials, shells, sprigs, gravity, quality }: { spec: St
     if (sprigs === 0 || built.radius < 0.1) return null;
     const { geometry, made } = stoneFibreGeometry(built.geometry, Math.round(Math.max(120, sprigs * Math.min(1, (built.radius * built.radius) / 1.4) * (spec.lift ? 3 : 1))), spec.seed);
     const mesh = new THREE.Mesh(geometry, materials.sprig);
-    mesh.frustumCulled = false;
+    // Culled with the stone when it is out of view, which a phone held upright mostly is: a sphere round the rock, grown
+    // each frame by as far as any fibre can stand out of it from where the camera is.
+    built.geometry.computeBoundingSphere();
+    const rock = built.geometry.boundingSphere as THREE.Sphere;
+    geometry.boundingSphere = new THREE.Sphere(rock.center.clone(), rock.radius + 0.6);
     mesh.receiveShadow = true;
     mesh.layers.set(NOT_REFLECTED);
-    return { mesh, geometry, made };
+    return { mesh, geometry, made, bounds: geometry.boundingSphere, reach: rock.radius };
   }, [built, materials.sprig, spec, sprigs]);
   fibres.current = shoots;
   useEffect(() => () => shoots?.geometry.dispose(), [shoots]);

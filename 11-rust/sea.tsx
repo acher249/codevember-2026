@@ -4,17 +4,49 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo } from "react";
 import { cameraPosition, float, length, positionWorld, smoothstep, texture3D, uniform, vec3 } from "three/tsl";
 import * as THREE from "three/webgpu";
-import { useQuality } from "../shared/engine/quality";
 import { bakeField } from "../07-hollow/field";
-import { buildWaves, oceanMaterial, polarGrid } from "../07-hollow/ocean";
+import { buildWaves, oceanMaterial } from "../07-hollow/ocean";
+import { useStartTier } from "./light";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- TSL's node types do not model every operator. */
+
+// Hollow's polarGrid with its middle left out: only the rings from `from` units outward, and no fan to the centre. Every
+// ring kept is where Hollow's would be, so the water there is the same; inside, the sea is all masked away, but each pixel
+// of it would still run the whole water shader before being thrown out, over most of the lower half of the screen.
+function outerRings(rings: number, spokes: number, from: number) {
+  const radii: number[] = [];
+  for (let i = 0, r = 0.42; i < rings; i++, r = r * 1.052 + 0.04) radii.push(r);
+  // From the last ring short of `from`, so the band reaching across it stays.
+  const kept = radii.slice(Math.max(0, radii.findIndex((r) => r >= from) - 1));
+  const position = new Float32Array(kept.length * spokes * 3);
+  kept.forEach((r, i) => {
+    for (let j = 0; j < spokes; j++) {
+      const a = (j / spokes) * Math.PI * 2;
+      position.set([Math.cos(a) * r, 0, Math.sin(a) * r], (i * spokes + j) * 3);
+    }
+  });
+  const index: number[] = [];
+  for (let i = 0; i < kept.length - 1; i++) {
+    for (let j = 0; j < spokes; j++) {
+      const a = i * spokes + j;
+      const b = i * spokes + ((j + 1) % spokes);
+      index.push(a, b, a + spokes, b, b + spokes, a + spokes);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(position, 3));
+  geometry.setIndex(index);
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
+  return geometry;
+}
 
 // Hollow's sea, from its shoreline out to the horizon. The water there keeps clear of a peach, so here the peach is put a
 // long way off. The sea starts `shore` units out along -z, its edge wandering, and thins out with distance so the scanned
 // sea behind it takes over.
+// The grid leaves out the middle, inside the shore, where the water is masked away anyway, so it looks the same.
 export function Sea({ shore, level = 0, fade = [60, 260] }: { shore: number; level?: number; fade?: [number, number] }) {
-  const tier = useQuality().tier;
+  // The tier the visit started on, so Auto stepping down never rebuilds the waves in view.
+  const tier = useStartTier();
   const gl = useThree((state) => state.gl) as unknown as THREE.WebGPURenderer;
   const scene = useThree((state) => state.scene);
   const field = useMemo(() => bakeField(tier === "low" ? 64 : 96), [tier]);
@@ -22,7 +54,9 @@ export function Sea({ shore, level = 0, fade = [60, 260] }: { shore: number; lev
   const follow = useMemo(() => uniform(new THREE.Vector2()), []);
   const gridScale = useMemo(() => uniform(1), []);
   const sea = useMemo(() => buildWaves({ size: tier === "low" ? 128 : 256, lengths: tier === "low" ? [96, 15] : [120, 26], wind: 4, fetchKm: 60, direction: 0.4, height: 0.22 }, time), [tier, time]);
-  const grid = useMemo(() => polarGrid(tier === "low" ? 110 : 150, tier === "low" ? 150 : 240), [tier]);
+  // The edge of the water wanders 1.2 units either side of `shore` and the waves push it about a unit more, so rings from
+  // 8 units inside it leave nothing out.
+  const grid = useMemo(() => outerRings(tier === "low" ? 110 : 150, tier === "low" ? 150 : 240, shore - 8), [tier, shore]);
   const [fadeFrom, fadeTo] = fade;
   const material = useMemo(() => {
     const water = oceanMaterial(false, {

@@ -8,9 +8,11 @@ import {
   dot,
   float,
   floor,
+  Fn,
   fract,
   fwidth,
   hash,
+  If,
   instanceIndex,
   length,
   mix,
@@ -166,6 +168,18 @@ const setPalette = (to: PaletteUniforms, c: Colours, barring: number) => {
   to.barred.value = barring > 0 ? 1 : 0;
 };
 
+// The vane's coordinates built afresh, the same sums as in the material below, for use inside a branch: a node shared
+// with the rest of the shader would be declared inside the branch where it is first built and read unset outside it.
+function fresh(barbs: any) {
+  const vane = attribute("vane", "vec3") as any;
+  const u = vane.x as any;
+  const v = vane.y as any;
+  const w = vane.z as any;
+  const across = abs(v) as any;
+  const coord = u.mul(barbs).sub(across.mul(w).mul(barbs).mul(0.35)) as any;
+  return { u, v, w, across, coord, seed: hash(instanceIndex) as any, own2: hash(instanceIndex.add(37)) as any, own3: hash(instanceIndex.add(53)) as any };
+}
+
 // `dressable` builds every branch a plumage might need (a second set of colours, bars on either, a fringe), each
 // weighed by a uniform that is 0 where the bird has none, so one material can be dressed as any bird. Mixing by 0
 // leaves the colour exactly as it was without the branch.
@@ -252,18 +266,35 @@ export function featherMaterial(p: Plumage, dressable = false): Feather {
   const gapWidth = mix(mix(float(0.05), float(0.7), wisp), float(0.6), downMask) as any;
   let alpha = float(1).sub(step(f, gapWidth).mul(fine.max(wisp).max(downMask))) as any;
   // Barbs end raggedly, some short, and here and there a few have come apart.
-  const end = float(1).sub(hash(id.add(7.7)).mul(own[1].add(0.5).mul(look.ragged))).sub(downMask.mul(0.25)) as any;
+  const end = float(1)
+    .sub(hash(id.add(7.7)).mul(own[1].add(0.5).mul(look.ragged)))
+    .sub(downMask.mul(0.25)) as any;
   alpha = alpha.mul(step(across, end));
   const split = step(float(1).sub(look.splits), hash(floor(coord.div(3)).add(seed.mul(13)).add(step(v, 0).mul(31)))) as any;
   alpha = alpha.mul(float(1).sub(split.mul(step(0.15, across)).mul(float(1).sub(eyeMask))));
-  // Down: wisps of barbules, soft at the edge.
-  const fluff = mx_noise_float(vec3(coord.mul(0.6), across.mul(22), seed.mul(40))) as any;
-  alpha = alpha.mul(mix(float(1), step(across.mul(0.9).sub(0.15), fluff.mul(0.5).add(0.5)), downMask));
+  // Down: wisps of barbules, soft at the edge. The noise is only worked out where there is down (the base of each
+  // feather): elsewhere it is mixed in by 0, so skipping it leaves every pixel as it was, and the shadow passes, which
+  // also test this alpha, skip it too.
+  const wisps = Fn(() => {
+    const kept = float(1).toVar();
+    If(downMask.greaterThan(0), () => {
+      const g = fresh(look.barbs);
+      const fluff = mx_noise_float(vec3(g.coord.mul(0.6), g.across.mul(22), g.seed.mul(40))) as any;
+      kept.assign(step(g.across.mul(0.9).sub(0.15), fluff.mul(0.5).add(0.5)));
+    });
+    return kept;
+  })() as any;
+  alpha = alpha.mul(mix(float(1), wisps, downMask));
   // To show what is under them the vanes fall away barb by barb; the shafts stay, down to where they root.
   const reveal = uniform(0);
   alpha = alpha.mul(step(reveal, hash(id.add(3.1)).mul(0.92).add(0.04)));
   // The shaft, solid, through the middle.
-  const onShaft = step(across.mul(w), float(0.0065).mul(float(1).sub(u.mul(0.65))).add(0.0012)) as any;
+  const onShaft = step(
+    across.mul(w),
+    float(0.0065)
+      .mul(float(1).sub(u.mul(0.65)))
+      .add(0.0012)
+  ) as any;
   alpha = alpha.max(onShaft);
 
   const palette = (c: PaletteUniforms, withBars: boolean) => {
@@ -271,15 +302,36 @@ export function featherMaterial(p: Plumage, dressable = false): Feather {
     const shift = own[0].sub(0.5).mul(0.07) as any;
     let col = mix(c.base, c.tip, smoothstep(c.from.add(shift), c.to.add(shift), u.add(across.mul(own[2].sub(0.5).mul(0.06))))) as any;
     if (withBars) {
-      const band = smoothstep(0.35, 0.65, sin(u.mul(own[1].sub(0.5).mul(0.12).add(1).mul(c.barring)).add(across.mul(own[2].mul(0.4).add(0.3))).add(own[3].mul(0.25)).mul(Math.PI * 2)).mul(0.5).add(0.5)) as any;
-      col = mix(col, c.bars, band.mul(0.85).mul(smoothstep(0.15, 0.35, u)).mul(c.barred));
+      const band = smoothstep(
+        0.35,
+        0.65,
+        sin(
+          u
+            .mul(own[1].sub(0.5).mul(0.12).add(1).mul(c.barring))
+            .add(across.mul(own[2].mul(0.4).add(0.3)))
+            .add(own[3].mul(0.25))
+            .mul(Math.PI * 2)
+        )
+          .mul(0.5)
+          .add(0.5)
+      ) as any;
+      col = mix(
+        col,
+        c.bars,
+        band
+          .mul(0.85)
+          .mul(smoothstep(0.15, 0.35, u))
+          .mul(c.barred)
+      );
     }
     return col;
   };
   let tint = palette(look.first, barred) as any;
   if (hasSecond) tint = mix(tint, palette(look.second, secondBarred), tone.x.mul(look.secondOn));
   if (hasEdge) {
-    const rim = smoothstep(own[3].sub(0.5).mul(0.12).add(0.72), 1, across).mul(look.sideEdge).max(smoothstep(0.9, 0.985, u.add(across.mul(0.03))).mul(look.tipFringe)) as any;
+    const rim = smoothstep(own[3].sub(0.5).mul(0.12).add(0.72), 1, across)
+      .mul(look.sideEdge)
+      .max(smoothstep(0.9, 0.985, u.add(across.mul(0.03))).mul(look.tipFringe)) as any;
     tint = mix(tint, look.edge, rim.mul(look.edgeAmount));
   }
   if (p.eye) {
@@ -294,9 +346,21 @@ export function featherMaterial(p: Plumage, dressable = false): Feather {
   // Each feather a shade lighter or darker, warmer or cooler, than its neighbours.
   tint = tint.mul(own[0].sub(0.5).mul(0.08).add(1)).mul(mix(vec3(0.985, 1, 1.02), vec3(1.02, 1, 0.97), own[1]));
   // Flecks of pigment and grime here and there across the vane, never in the same place twice.
-  const fleck = smoothstep(0.55, 0.68, mx_noise_float(vec3(u.mul(64), v.mul(w).mul(64), own[2].mul(91)))) as any;
-  const fleckle = smoothstep(0.5, 0.62, mx_noise_float(vec3(u.mul(9), v.mul(w).mul(9), own[3].mul(37)))) as any;
-  tint = mix(tint, tint.mul(0.42), fleck.mul(fleckle.mul(0.8).add(0.2)).mul(look.speckle).mul(float(1).sub(downMask)));
+  // The second noise only matters where the first has made a fleck, and neither where the weight below is 0 anyway
+  // (no speckle, or all down): skipped there, the weight is the same 0 and every pixel as it was.
+  const flecks = Fn(() => {
+    const amount = float(0).toVar();
+    If(look.speckle.greaterThan(0).and(downMask.lessThan(1)), () => {
+      const g = fresh(look.barbs);
+      const fleck = smoothstep(0.55, 0.68, mx_noise_float(vec3(g.u.mul(64), g.v.mul(g.w).mul(64), g.own2.mul(91)))).toVar() as any;
+      If(fleck.greaterThan(0), () => {
+        const fleckle = smoothstep(0.5, 0.62, mx_noise_float(vec3(g.u.mul(9), g.v.mul(g.w).mul(9), g.own3.mul(37)))) as any;
+        amount.assign(fleck.mul(fleckle.mul(0.8).add(0.2)));
+      });
+    });
+    return amount;
+  })() as any;
+  tint = mix(tint, tint.mul(0.42), flecks.mul(look.speckle).mul(float(1).sub(downMask)));
   // Each barb catches the light along its length, darker in the grooves.
   tint = tint.mul(float(0.8).add(sin(f.mul(Math.PI)).mul(0.2))).mul(hash(id).mul(0.12).add(0.94));
   tint = mix(tint, tint.mul(1.35).add(0.06), downMask.mul(0.6));
@@ -328,7 +392,13 @@ export function featherMaterial(p: Plumage, dressable = false): Feather {
     if (p.flex) lift = lift.add(bend.x.mul(u).mul(u)).add(bend.y.mul(v).mul(w).mul(u));
     if (p.flutter) {
       const phase = seed.mul(40) as any;
-      lift = lift.add(sin(time.mul(9).add(phase)).mul(p.flutter).mul(u).mul(u)).add(sin(time.mul(13).add(phase.mul(0.7))).mul(p.flutter * 0.6).mul(v).mul(w).mul(u));
+      lift = lift.add(sin(time.mul(9).add(phase)).mul(p.flutter).mul(u).mul(u)).add(
+        sin(time.mul(13).add(phase.mul(0.7)))
+          .mul(p.flutter * 0.6)
+          .mul(v)
+          .mul(w)
+          .mul(u)
+      );
     }
     material.positionNode = positionGeometry.add(vec3(0, 0, lift));
   }

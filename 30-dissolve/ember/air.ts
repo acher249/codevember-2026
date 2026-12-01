@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- TSL's node types do not model every operator. */
 import * as THREE from "three/webgpu";
-import { abs, exp, positionWorld, screenUV, smoothstep, uniform, vec2, vec3, vec4, viewportSharedTexture } from "three/tsl";
+import { abs, exp, float, positionWorld, screenUV, smoothstep, uniform, vec2, vec3, vec4, viewportSharedTexture } from "three/tsl";
 import { noise } from "./noise";
 import { lightHub } from "../../shared/hub/budget";
 import { LATE, type Field } from "./field";
@@ -19,7 +19,7 @@ export function buildAir(fire: Field) {
   const over = (p: any) => {
     const r = rect as any;
     const outside = abs(p.sub(r.xy)).sub(r.zw).max(0).length() as any;
-    return exp(outside.mul(-5)) as any;
+    return exp(outside.mul(-5)).mul(fire.inView(p).select(float(1), float(0))) as any;
   };
 
   const shimmer = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false });

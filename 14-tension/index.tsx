@@ -44,6 +44,9 @@ function Scene() {
   const windSetting = useSetting<number>("wind");
   const look = LOOKS[version];
   const { tier } = useQuality();
+  // Everything built by tier is built by the tier the visit started on, so Auto stepping down later rebuilds nothing:
+  // before, a step to low respun all four webs, regrew the tree, loaded its bark again and rebuilt its shaders mid-visit.
+  const startTier = useRef(tier).current;
   const camera = useThree((state) => state.camera);
   // Every web is spun, hung and dressed from the start, and only the one shown is moved: changing web is then only a
   // matter of which is shown, with every shader already built behind the loader. A new web is spun only for the one
@@ -53,8 +56,8 @@ function Scene() {
   const shown = useRef(version);
   shown.current = version;
   useSettingAction("respin", () => setSeeds((s) => ({ ...s, [shown.current]: s[shown.current] + 1 })));
-  const fine = tier === "low" ? 0.7 : tier === "medium" ? 0.85 : 1;
-  const cap = dewCap(tier);
+  const fine = startTier === "low" ? 0.7 : startTier === "medium" ? 0.85 : 1;
+  const cap = dewCap(startTier);
   const spun = useRef(new Map<string, Spun>());
   // A web of each kind and seed, strung with its dew and weighed by it; settled later, in one go or a little at a time.
   const spin = (v: Version, seed: number): Spun => {
@@ -235,14 +238,14 @@ function Scene() {
   return (
     <>
       <Backdrop />
-      <Garden version={version} fine={tier === "low" ? 0.5 : tier === "medium" ? 0.75 : 1} />
+      <Garden version={version} fine={startTier === "low" ? 0.5 : startTier === "medium" ? 0.75 : 1} />
       {KINDS.map((v) => (
         <group key={v} visible={v === version}>
-          <Bokeh look={LOOKS[v]} tier={tier} />
+          <Bokeh look={LOOKS[v]} tier={startTier} />
           <Silk web={webs[v].web} look={LOOKS[v]} active={v === version} />
-          <Dew web={webs[v].web} drops={webs[v].drops} look={LOOKS[v]} tier={tier} active={v === version} />
+          <Dew web={webs[v].web} drops={webs[v].drops} look={LOOKS[v]} tier={startTier} active={v === version} />
           {LOOKS[v].spider && <Spider web={webs[v].web} look={LOOKS[v]} active={v === version} />}
-          <Air look={LOOKS[v]} tier={tier} />
+          <Air look={LOOKS[v]} tier={startTier} />
         </group>
       ))}
     </>

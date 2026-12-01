@@ -1,12 +1,36 @@
 "use client";
 
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { useMemo } from "react";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { Fn, abs, attribute, cameraPosition, color, cos, float, length, max, mix, mod, mx_noise_float, normalize, positionGeometry, positionWorld, sin, smoothstep, transformNormalToView, varying, vec2, vec3, vec4 } from "three/tsl";
+import {
+  Fn,
+  abs,
+  attribute,
+  cameraPosition,
+  color,
+  cos,
+  float,
+  length,
+  max,
+  mix,
+  mod,
+  mx_noise_float,
+  normalize,
+  positionGeometry,
+  positionWorld,
+  sin,
+  smoothstep,
+  transformNormalToView,
+  varying,
+  vec2,
+  vec3,
+  vec4
+} from "three/tsl";
 import * as THREE from "three/webgpu";
 import { useDispose } from "../shared/engine/dispose";
 import { lehmer } from "../shared/engine/random";
+import { CULL, look, seen, sendFirst } from "./cull";
 import { underSea } from "./shade";
 import { waterAt } from "./stir";
 import { SURFACE, SWELL, flow, sea, through } from "./water";
@@ -185,7 +209,11 @@ const surfaceAt = (xz: any) => {
   let g: any = vec2(SWELL.x, SWELL.y).mul(sin(phase).mul(tall).mul(sea.waveK).negate());
   CHOP.forEach(([dx, dz, k, w, a], i) => {
     const d = vec2(dx, dz).normalize() as any;
-    const p = xz.dot(d).mul(k).sub(t.mul(w)).add(i * 1.7) as any;
+    const p = xz
+      .dot(d)
+      .mul(k)
+      .sub(t.mul(w))
+      .add(i * 1.7) as any;
     const amp = sea.swell.mul(0.5).add(0.6).mul(a) as any;
     h = h.add(sin(p).mul(amp));
     g = g.add(d.mul(cos(p).mul(amp).mul(k)));
@@ -206,12 +234,18 @@ export function Rafts({ fine, active }: { fine: number; active: boolean }) {
       for (const n of ["position", "normal", "aPart"]) geometry.setAttribute(n, shape.getAttribute(n));
       const at = new Float32Array(mine.length * 4);
       mine.forEach((c, i) => at.set([c.x, c.z, c.size, c.turn], i * 4));
-      geometry.setAttribute("aAt", new THREE.InstancedBufferAttribute(at, 4));
+      // Only the clumps that may be in view are packed to the front and drawn (see the frame below).
+      const place = new THREE.InstancedBufferAttribute(at, 4);
+      geometry.setAttribute("aAt", place);
       // Rewritten whole every frame and sent once: left at the usual usage, as three's WebGPU backend sends an attribute
       // marked dynamic again for every pass it is drawn in, whether or not it has changed since.
       const push = new THREE.InstancedBufferAttribute(new Float32Array(mine.length * 3), 3);
       geometry.setAttribute("aPush", push);
       geometry.instanceCount = mine.length;
+      // How far any point of a clump reaches from where it floats, per metre of its size: the shape's own reach, more
+      // where a wave tilts it and the swell sways its hanging parts (pose(), below).
+      shape.computeBoundingSphere();
+      const reach = (shape.boundingSphere!.center.length() + shape.boundingSphere!.radius) * 1.6;
 
       const A = attribute("aAt", "vec4") as any;
       const Q = attribute("aPush", "vec3") as any;
@@ -230,7 +264,11 @@ export function Rafts({ fine, active }: { fine: number; active: boolean }) {
         const sway = vec3(sin(sea.clock.mul(0.8).add(seed).sub(deep.mul(3))), 0, cos(sea.clock.mul(0.65).add(seed.mul(1.7)).sub(deep.mul(3)))).mul(deep.mul(0.08)) as any;
         const pushed = Q.mul(deep.mul(1.6).add(0.35)) as any;
         const top = vec3(here.x, s.h.add(SURFACE - 0.03), here.y) as any;
-        const position = top.add(turned).add(vec3(0, tilt, 0)).add(sway).add(pushed);
+        const position = top
+          .add(turned)
+          .add(vec3(0, tilt, 0))
+          .add(sway)
+          .add(pushed);
         return { position, normal: normalize(spin(normal)) };
       };
       const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.55, side: THREE.DoubleSide });
@@ -250,7 +288,7 @@ export function Rafts({ fine, active }: { fine: number; active: boolean }) {
       underSea(material, tone, { normal, through: tone.mul(vec3(1.6, 1.05, 0.35)).mul(1.5) });
       const mesh = new THREE.Mesh(geometry, material);
       mesh.frustumCulled = false;
-      return { mesh, push, mine };
+      return { mesh, geometry, push, place, mine, reach };
     });
     shapes.forEach((s) => s.dispose());
     return meshes;
@@ -258,15 +296,24 @@ export function Rafts({ fine, active }: { fine: number; active: boolean }) {
   useDispose(...built.flatMap((b) => [b.mesh.geometry, b.mesh.material as THREE.Material]));
 
   // Each clump's push from stirred water: the water's speed less the swell's, carried along and springing back.
-  const scratch = useMemo(() => ({ water: new Float32Array(3), swell: new Float32Array(3), offset: built.map((b) => new Float32Array(b.mine.length * 3)), speed: built.map((b) => new Float32Array(b.mine.length * 3)) }), [built]);
+  const scratch = useMemo(
+    () => ({ water: new Float32Array(3), swell: new Float32Array(3), offset: built.map((b) => new Float32Array(b.mine.length * 3)), speed: built.map((b) => new Float32Array(b.mine.length * 3)) }),
+    [built]
+  );
+  // Stepped once the eye is placed for the frame (see cull.ts), so only the clumps that may be in view are drawn: each
+  // costs its whole shape's vertex work wherever it is. At least one is always drawn, so the pipeline stays built.
+  const camera = useThree((state) => state.camera);
   useFrame((_, raw) => {
     if (!active) return;
     const dt = Math.min(raw, 1 / 20);
     const t = sea.clock.value;
+    look(camera);
     built.forEach((b, n) => {
       const off = scratch.offset[n];
       const vel = scratch.speed[n];
       const arr = b.push.array as Float32Array;
+      const place = b.place.array as Float32Array;
+      let shown = 0;
       b.mine.forEach((c, i) => {
         const o = i * 3;
         const x = wrap(c.x + sea.carried.value.x) + off[o];
@@ -280,13 +327,28 @@ export function Rafts({ fine, active }: { fine: number; active: boolean }) {
           off[o + k] += vel[o + k] * dt;
         }
         off[o + 1] = Math.max(-0.4, Math.min(0.05, off[o + 1]));
-        arr[o] = off[o];
-        arr[o + 1] = off[o + 1];
-        arr[o + 2] = off[o + 2];
+        // Where the shader floats it, the surface's waves at most a third of a metre off; its push moves its points by up to
+        // the push times (1.6 × how deep they hang + 0.35), and how deep they hang is within its reach.
+        const size = c.size * b.reach;
+        const pushed = Math.hypot(off[o], off[o + 1], off[o + 2]);
+        if (!seen(wrap(c.x + sea.carried.value.x), SURFACE, wrap(c.z + sea.carried.value.y), size + pushed * (size + 0.35) + 0.4)) return;
+        const s = shown * 3;
+        arr[s] = off[o];
+        arr[s + 1] = off[o + 1];
+        arr[s + 2] = off[o + 2];
+        place[shown * 4] = c.x;
+        place[shown * 4 + 1] = c.z;
+        place[shown * 4 + 2] = c.size;
+        place[shown * 4 + 3] = c.turn;
+        shown++;
       });
-      b.push.needsUpdate = true;
+      // None in view: the one still drawn, to keep its pipeline built, is shrunk to nothing (its size), so none is left behind.
+      if (shown === 0) place[2] = 0;
+      sendFirst(b.push, shown);
+      sendFirst(b.place, shown);
+      b.geometry.instanceCount = Math.max(1, shown);
     });
-  });
+  }, CULL);
 
   return (
     <>
@@ -298,4 +360,3 @@ export function Rafts({ fine, active }: { fine: number; active: boolean }) {
 }
 
 // --- The light ---
-

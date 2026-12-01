@@ -2,7 +2,27 @@
 
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo } from "react";
-import { attribute, cameraPosition, fract, step, positionLocal, color, float, instanceIndex, length, max, min, mix, positionGeometry, positionWorld, sin, smoothstep, texture3D, time, vec3 } from "three/tsl";
+import {
+  attribute,
+  cameraPosition,
+  fract,
+  step,
+  positionLocal,
+  color,
+  float,
+  instanceIndex,
+  length,
+  max,
+  min,
+  mix,
+  positionGeometry,
+  positionWorld,
+  sin,
+  smoothstep,
+  texture3D,
+  time,
+  vec3
+} from "three/tsl";
 import * as THREE from "three/webgpu";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { useSettingRef } from "../shared/engine/settings";
@@ -22,7 +42,12 @@ const scatter = (i: number, salt: number) => {
 // Boats of a few kinds, each about as long as a real one in units of 0.75 m, facing +x. Against the sunset they are mostly
 // shape, so the kinds differ in outline: the cut of the hull, how many masts, and how the sails are set.
 const hull = (length: number, height: number, beam: number) => {
-  const shape = new THREE.Shape([new THREE.Vector2(-length / 2, height), new THREE.Vector2(length / 2 + length * 0.12, height), new THREE.Vector2(length / 2 - length * 0.05, 0), new THREE.Vector2(-length / 2 + length * 0.06, 0)]);
+  const shape = new THREE.Shape([
+    new THREE.Vector2(-length / 2, height),
+    new THREE.Vector2(length / 2 + length * 0.12, height),
+    new THREE.Vector2(length / 2 - length * 0.05, 0),
+    new THREE.Vector2(-length / 2 + length * 0.06, 0)
+  ]);
   const geometry = new THREE.ExtrudeGeometry(shape, { depth: beam, bevelEnabled: false });
   geometry.translate(0, 0, -beam / 2);
   return geometry;
@@ -39,13 +64,71 @@ const merge = (parts: THREE.BufferGeometry[]) => {
 };
 const BOAT_KINDS = [
   // A sloop: one mast, a mainsail and a jib.
-  () => merge([hull(13, 1.6, 3.4), mast(0.5, 16), sail([[0.7, 2.2], [5.6, 2.2], [0.7, 16.5]]), sail([[0.3, 2.2], [-5.4, 1.6], [0.3, 14]])]),
+  () =>
+    merge([
+      hull(13, 1.6, 3.4),
+      mast(0.5, 16),
+      sail([
+        [0.7, 2.2],
+        [5.6, 2.2],
+        [0.7, 16.5]
+      ]),
+      sail([
+        [0.3, 2.2],
+        [-5.4, 1.6],
+        [0.3, 14]
+      ])
+    ]),
   // A ketch: two masts, the one aft shorter, a sail on each and a jib.
-  () => merge([hull(16, 1.8, 4), mast(-1, 17), mast(4.5, 11), sail([[-0.8, 2.4], [3.8, 2.4], [-0.8, 17.5]]), sail([[4.7, 2.4], [7.6, 2.4], [4.7, 11.5]]), sail([[-1.2, 2.4], [-7.6, 1.8], [-1.2, 15]])]),
+  () =>
+    merge([
+      hull(16, 1.8, 4),
+      mast(-1, 17),
+      mast(4.5, 11),
+      sail([
+        [-0.8, 2.4],
+        [3.8, 2.4],
+        [-0.8, 17.5]
+      ]),
+      sail([
+        [4.7, 2.4],
+        [7.6, 2.4],
+        [4.7, 11.5]
+      ]),
+      sail([
+        [-1.2, 2.4],
+        [-7.6, 1.8],
+        [-1.2, 15]
+      ])
+    ]),
   // A little catboat: a single broad sail on a mast right forward, gaff-headed, so its top is cut square.
-  () => merge([hull(8, 1.2, 3), mast(-2, 10), sail([[-1.8, 1.8], [3.6, 1.8], [2.6, 8.8], [-1.8, 10.6]])]),
+  () =>
+    merge([
+      hull(8, 1.2, 3),
+      mast(-2, 10),
+      sail([
+        [-1.8, 1.8],
+        [3.6, 1.8],
+        [2.6, 8.8],
+        [-1.8, 10.6]
+      ])
+    ]),
   // A tall racing yacht: a long low hull and a very tall, narrow mainsail with a big jib.
-  () => merge([hull(18, 1.3, 3.6), mast(1, 24), sail([[1.2, 2.2], [6.4, 2.2], [1.2, 24.5]]), sail([[0.8, 2.2], [-8, 1.6], [0.8, 21]])]),
+  () =>
+    merge([
+      hull(18, 1.3, 3.6),
+      mast(1, 24),
+      sail([
+        [1.2, 2.2],
+        [6.4, 2.2],
+        [1.2, 24.5]
+      ]),
+      sail([
+        [0.8, 2.2],
+        [-8, 1.6],
+        [0.8, 21]
+      ])
+    ]),
   // A fishing boat under power: a cabin forward, no sails.
   () => merge([hull(12, 2.2, 4.4), new THREE.BoxGeometry(4, 3, 3.2).translate(-1.5, 3.6, 0), mast(-2.5, 6)])
 ];
@@ -64,7 +147,15 @@ export function Boats({ count, most, eye, dip }: { count: number; most: number; 
         const left = i % 3 !== 0;
         const lefts = count - Math.ceil(count / 3);
         const lane = left ? (i - Math.floor(i / 3) - 1) / Math.max(1, lefts - 1) : Math.floor(i / 3) / Math.max(1, Math.ceil(count / 3) - 1);
-        return { away, middle: left ? -0.62 + lane * 0.5 + (scatter(i, 7) - 0.5) * 0.03 : 0.14 + lane * 0.26, sweep: left ? 0.035 : 0.025, phase: scatter(i, 2) * Math.PI * 2, rate: 0.006 + scatter(i, 4) * 0.008, size: 0.3 + scatter(i, 5) * 0.25, flip: scatter(i, 6) < 0.5 ? 1 : -1 };
+        return {
+          away,
+          middle: left ? -0.62 + lane * 0.5 + (scatter(i, 7) - 0.5) * 0.03 : 0.14 + lane * 0.26,
+          sweep: left ? 0.035 : 0.025,
+          phase: scatter(i, 2) * Math.PI * 2,
+          rate: 0.006 + scatter(i, 4) * 0.008,
+          size: 0.3 + scatter(i, 5) * 0.25,
+          flip: scatter(i, 6) < 0.5 ? 1 : -1
+        };
       }),
     [count]
   );
@@ -77,8 +168,37 @@ export function Boats({ count, most, eye, dip }: { count: number; most: number; 
         // the same cloth: some pale, some tan, some a rusty red. About one boat in three is darker all over, a shape cut out
         // of the light.
         const sail = smoothstep(2.4, 3, (positionGeometry as any).y);
-        const cloth = mix(mix(color("#4a3a3c"), color("#6e5446"), step(0.4, fract(float(instanceIndex).mul(0.618).add(kind * 0.31)))), color("#7a3d33"), step(0.8, fract(float(instanceIndex).mul(0.377).add(kind * 0.17))));
-        const dark = step(0.66, fract(float(instanceIndex).mul(0.731).add(kind * 0.23))) as any;
+        const cloth = mix(
+          mix(
+            color("#4a3a3c"),
+            color("#6e5446"),
+            step(
+              0.4,
+              fract(
+                float(instanceIndex)
+                  .mul(0.618)
+                  .add(kind * 0.31)
+              )
+            )
+          ),
+          color("#7a3d33"),
+          step(
+            0.8,
+            fract(
+              float(instanceIndex)
+                .mul(0.377)
+                .add(kind * 0.17)
+            )
+          )
+        );
+        const dark = step(
+          0.66,
+          fract(
+            float(instanceIndex)
+              .mul(0.731)
+              .add(kind * 0.23)
+          )
+        ) as any;
         // Nearly silhouettes against the sun: only a trace of colour in the sails, and only a little haze even far out.
         const own = mix(color("#0e0a0c"), (cloth as any).mul(0.55), sail.mul(mix(float(0.35), float(0.1), dark)));
         const haze = smoothstep(80, 340, length(positionWorld.sub(cameraPosition))).mul(mix(float(0.38), float(0.2), dark));
@@ -141,12 +261,25 @@ function gull() {
   for (const side of [1, -1]) {
     for (let i = 0; i < stations.length - 1; i++) {
       const [s0, s1] = [stations[i], stations[i + 1]];
-      const quad: [number, number][] = [[s0, lead[i]], [s1, lead[i + 1]], [s1, trail[i + 1]], [s0, lead[i]], [s1, trail[i + 1]], [s0, trail[i]]];
+      const quad: [number, number][] = [
+        [s0, lead[i]],
+        [s1, lead[i + 1]],
+        [s1, trail[i + 1]],
+        [s0, lead[i]],
+        [s1, trail[i + 1]],
+        [s0, trail[i]]
+      ];
       for (const [r, z] of quad) put(side * r, 0, z, r);
     }
   }
   // Spindles from tail to beak, one lying flat and one standing up, and the tail fanned out behind.
-  const body: [number, number][] = [[-0.3, 0], [-0.18, 0.045], [0.05, 0.055], [0.2, 0.035], [0.3, 0]];
+  const body: [number, number][] = [
+    [-0.3, 0],
+    [-0.18, 0.045],
+    [0.05, 0.055],
+    [0.2, 0.035],
+    [0.3, 0]
+  ];
   for (const flat of [true, false]) {
     for (let i = 0; i < body.length - 1; i++) {
       const [[z0, w0], [z1, w1]] = [body[i], body[i + 1]];
@@ -188,7 +321,16 @@ export function Birds({ count, near, far, low = 2.5, high = 10.5, salt = 0 }: { 
         const flock = (i % 9) + salt * 100;
         const away = near + scatter(flock, 7) * (far - near);
         const height = 1.1 + away * Math.tan(THREE.MathUtils.degToRad(low + scatter(flock, 8) * (high - low)));
-        return { flock, away, height, speed: (scatter(flock, 9) < 0.5 ? -1 : 1) * (4 + scatter(flock, 10) * 3.5) * Math.max(1, away / 160), start: scatter(flock, 11), dx: (scatter(i, 12) - 0.5) * 18, dy: (scatter(i, 13) - 0.5) * 3, dz: (scatter(i, 14) - 0.5) * 12 };
+        return {
+          flock,
+          away,
+          height,
+          speed: (scatter(flock, 9) < 0.5 ? -1 : 1) * (4 + scatter(flock, 10) * 3.5) * Math.max(1, away / 160),
+          start: scatter(flock, 11),
+          dx: (scatter(i, 12) - 0.5) * 18,
+          dy: (scatter(i, 13) - 0.5) * 3,
+          dz: (scatter(i, 14) - 0.5) * 12
+        };
       }),
     [count, near, far, low, high, salt]
   );
@@ -202,7 +344,9 @@ export function Birds({ count, near, far, low = 2.5, high = 10.5, salt = 0 }: { 
     const beat = time.mul(float(13).add(own.mod(4).mul(0.7))).add(own.mul(1.9)) as any;
     const arm = float(0.16).add(sin(beat).mul(0.62).mul(flapping)) as any;
     const hand = arm.add(float(-0.3).add(sin(beat.sub(0.9)).mul(0.5).mul(flapping))) as any;
-    const lift = min(reach, float(ELBOW)).mul(arm).add(max(reach.sub(ELBOW), float(0)).mul(hand)) as any;
+    const lift = min(reach, float(ELBOW))
+      .mul(arm)
+      .add(max(reach.sub(ELBOW), float(0)).mul(hand)) as any;
     // In the bird's own frame, before it is put in its place, so it is scaled with the bird and stays level with it.
     material.positionNode = (positionLocal as any).add(vec3(0, lift, 0)) as any;
     // Against the sunset, a dark grey-violet shape, the body a shade darker than the wings, softening into the haze.
@@ -218,11 +362,16 @@ export function Birds({ count, near, far, low = 2.5, high = 10.5, salt = 0 }: { 
     camera.layers.enable(NOT_REFLECTED);
     return () => camera.layers.disable(NOT_REFLECTED);
   }, [camera]);
-  const work = useMemo(() => ({ matrix: new THREE.Matrix4(), place: new THREE.Vector3(), scale: new THREE.Vector3(BIRD_SIZE, BIRD_SIZE, BIRD_SIZE), turn: new THREE.Quaternion(), heading: new THREE.Euler(), clock: 0 }), []);
+  const work = useMemo(
+    () => ({ matrix: new THREE.Matrix4(), place: new THREE.Vector3(), scale: new THREE.Vector3(BIRD_SIZE, BIRD_SIZE, BIRD_SIZE), turn: new THREE.Quaternion(), heading: new THREE.Euler(), clock: 0 }),
+    []
+  );
   useFrame((_, rawDelta) => {
     work.clock += Math.min(rawDelta, 0.05);
     mesh.count = Math.round(count * Math.min(BIRDS_MOST, (share.current ?? 100) / 100));
-    birds.forEach((b, i) => {
+    // Only the birds drawn are moved: at the default share that is half of those built.
+    for (let i = 0; i < mesh.count; i++) {
+      const b = birds[i];
       const span = b.away * 0.8;
       const x = ((((b.start * 2 * span + b.speed * work.clock + span) % (2 * span)) + 2 * span) % (2 * span)) - span + b.dx;
       // Birds rise and fall as they go: the whole flock in long, slow swoops, a degree or so of sky at its distance, and each
@@ -236,10 +385,50 @@ export function Birds({ count, near, far, low = 2.5, high = 10.5, salt = 0 }: { 
       work.place.set(x, b.height + b.dy + rise, -b.away + b.dz);
       work.matrix.compose(work.place, work.turn, work.scale);
       mesh.setMatrixAt(i, work.matrix);
-    });
+    }
+    // And only theirs are sent to the GPU.
+    mesh.instanceMatrix.clearUpdateRanges();
+    mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16);
     mesh.instanceMatrix.needsUpdate = true;
   });
   return <primitive object={mesh} />;
+}
+
+// The cloud sheet's shape: its 1200-unit square (x from -600 to 600, z from -900 to 300 once laid flat at -300), less what
+// lies past the 520 units from the eye where the clouds have faded to nothing. Those pixels drew at zero opacity, which
+// leaves the frame as it was, but each still sampled the noise twice. A circle of 526 units (room for the eye's metre or so of
+// travel) cut by the square's near edge at z = 300, in the sheet's own frame so it sits as before; its
+// bounds are the square's, so it is sorted among the other see-through things exactly as before.
+function cloudSheet() {
+  const sides = 128;
+  const radius = 526 / Math.cos(Math.PI / sides);
+  const ring = Array.from({ length: sides }, (_, i) => [Math.cos((i / sides) * Math.PI * 2) * radius, Math.sin((i / sides) * Math.PI * 2) * radius]);
+  // World (x, z) to the sheet's own (x, -(z + 300)), keeping z at or below 300: the ring clipped to the square's edge.
+  const outline: number[][] = [];
+  ring.forEach(([x, z], i) => {
+    const [nx, nz] = ring[(i + 1) % sides];
+    if (z <= 300) outline.push([x, z]);
+    if (z <= 300 !== nz <= 300) outline.push([x + ((300 - z) / (nz - z)) * (nx - x), 300]);
+  });
+  // A fan from the eye's spot (world 0, 0), with the plane's own normals and uvs so it is built like the square.
+  const position: number[] = [];
+  outline.forEach(([x, z], i) => {
+    const [nx, nz] = outline[(i + 1) % outline.length];
+    position.push(0, -300, 0, x, -(z + 300), 0, nx, -(nz + 300), 0);
+  });
+  const uv: number[] = [];
+  const normal: number[] = [];
+  for (let i = 0; i < position.length; i += 3) {
+    uv.push((position[i] + 600) / 1200, (position[i + 1] + 600) / 1200);
+    normal.push(0, 0, 1);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
+  geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(), Math.hypot(600, 600));
+  geometry.boundingBox = new THREE.Box3(new THREE.Vector3(-600, -600, 0), new THREE.Vector3(600, 600, 0));
+  return geometry;
 }
 
 // A thin sheet of cloud high over the beach, drifting in off the sea, lit pink and gold from the sun going down behind it.
@@ -260,7 +449,7 @@ export function Clouds() {
     const lit = mix(color("#f6caa8"), color("#6f6476"), smoothstep(0.55, 0.9, puff)) as any;
     material.colorNode = mix(lit, color("#ffd59a"), smoothstep(-60, -300, positionWorld.z).mul(0.3)) as any;
     material.opacityNode = thick.mul(0.85).mul(float(1).sub(smoothstep(220, 520, away))) as any;
-    const sheet = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), material);
+    const sheet = new THREE.Mesh(cloudSheet(), material);
     sheet.rotation.x = -Math.PI / 2;
     sheet.position.set(0, 32, -300);
     sheet.renderOrder = 1;
@@ -288,13 +477,24 @@ export function Surf({ distance, level, width }: { distance: number; level: numb
     // Each wave runs in, slows, and slides back, and the next follows a few seconds later, the line of it wavering along
     // the beach.
     const along = (texture3D(noise, vec3(p.x.mul(0.03), float(0.4), time.mul(0.02))) as any).g.sub(0.5).mul(1.6);
-    const reach = sin(time.mul(0.55).add(p.x.mul(0.02))).mul(0.5).add(0.5).pow(2).mul(1.4).add(along) as any;
+    const reach = sin(time.mul(0.55).add(p.x.mul(0.02)))
+      .mul(0.5)
+      .add(0.5)
+      .pow(2)
+      .mul(1.4)
+      .add(along) as any;
     const edge = p.z.negate().sub(distance).add(reach) as any;
     const line = smoothstep(0.35, 0.05, edge.abs()) as any;
-    const trail = smoothstep(-1.6, 0, edge).mul(smoothstep(0.1, 0, edge)).mul(0.35) as any;
+    const trail = smoothstep(-1.6, 0, edge)
+      .mul(smoothstep(0.1, 0, edge))
+      .mul(0.35) as any;
     const lace = smoothstep(0.42, 0.72, (texture3D(noise, vec3(p.x.mul(0.35), p.z.mul(0.9), time.mul(0.05))) as any).b) as any;
     material.colorNode = color("#fff1e6") as any;
-    material.opacityNode = line.max(trail).mul(lace.mul(0.6).add(0.4)).mul(0.95).mul(smoothstep(width * 0.5, width * 0.3, p.x.abs())) as any;
+    material.opacityNode = line
+      .max(trail)
+      .mul(lace.mul(0.6).add(0.4))
+      .mul(0.95)
+      .mul(smoothstep(width * 0.5, width * 0.3, p.x.abs())) as any;
     const sheet = new THREE.Mesh(new THREE.PlaneGeometry(width, 6, 1, 1), material);
     sheet.rotation.x = -Math.PI / 2;
     sheet.position.set(0, level, -distance);

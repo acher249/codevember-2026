@@ -707,8 +707,8 @@ const day: DayDefinition = {
   },
   // (The day is loaded in the browser, so the prompt can say which controls this screen has.)
   prompt: isTouch()
-    ? { title: "Tap Portal to call one up", detail: "Drag to put the ring on a wall, then tap to throw · Portal again for its twin" }
-    : { title: "Press Q to call up a portal", detail: "Look round, then click a wall to throw it · Q again for its twin", high: true },
+    ? { title: "Throw down two portals to start", detail: "Tap Portal to call one up, drag the ring onto a wall and tap to throw · Portal again for its twin" }
+    : { title: "Throw down two portals to start", detail: "Press Q to call one up, then click a wall to throw it · Q again for its twin", high: true },
   Overlay,
   hint: isTouch()
     ? "Portal calls one up and it hangs in front of you; drag to look round and it follows. Put the ring on a wall, the floor or the ceiling and tap anywhere to throw it there; Let go drops it. The next one is its twin; after that, a new pair, up to eight. − and + make the one in hand or looked at smaller or bigger, Peel takes a placed one back, Shut closes it. Walk through one and out of its twin, keeping your speed."

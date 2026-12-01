@@ -1,13 +1,35 @@
 "use client";
 
-import { useFrame } from "@react-three/fiber";
+import { useFrame, useThree } from "@react-three/fiber";
 import { useMemo } from "react";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { Fn, abs, attribute, cameraPosition, color, cos, float, max, mix, mx_noise_float, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, transformNormalToView, varying, vec3, vec4 } from "three/tsl";
+import {
+  Fn,
+  abs,
+  attribute,
+  cameraPosition,
+  color,
+  cos,
+  float,
+  max,
+  mix,
+  mx_noise_float,
+  normalize,
+  positionGeometry,
+  positionWorld,
+  pow,
+  sin,
+  smoothstep,
+  transformNormalToView,
+  varying,
+  vec3,
+  vec4
+} from "three/tsl";
 import * as THREE from "three/webgpu";
 import { useDispose } from "../shared/engine/dispose";
 import { scenePhase } from "../shared/engine/quality";
 import { BANDS, bandOf, kelpColumns } from "./avoid";
+import { CULL, look, seen, sendFirst } from "./cull";
 import { lehmer } from "../shared/engine/random";
 import { floorAt } from "./kelp";
 import { stirs, type Stir } from "./stir";
@@ -65,10 +87,32 @@ const KINDS: Record<School["kind"], Kind> = {
     solo: false,
     height: [2.5, 6],
     shine: 1,
-    tone: (x, y) => silverSides(x, y, "#1d4a5a", "#d8e2e6").mul(smoothstep(0.004, 0.0, abs(y.sub(0.012))).mul(sin(x.mul(80)).mul(0.5).add(0.5)).mul(-0.5).add(1))
+    tone: (x, y) =>
+      silverSides(x, y, "#1d4a5a", "#d8e2e6").mul(
+        smoothstep(0.004, 0.0, abs(y.sub(0.012)))
+          .mul(sin(x.mul(80)).mul(0.5).add(0.5))
+          .mul(-0.5)
+          .add(1)
+      )
   },
   garibaldi: { size: [0.26, 0.34], deep: 1.7, speed: 0.4, spread: 0, solo: true, height: [0.4, 1.6], shine: 0.2, tone: () => color("#ff6a10").mul(1.1) },
-  bass: { size: [0.4, 0.55], deep: 1.15, speed: 0.5, spread: 0, solo: true, reach: 5, centre: [-1, -15], height: [1, 4], shine: 0.3, tone: (x, y, z) => silverSides(x, y, "#3c4428", "#a8a68a").mul(smoothstep(0.1, 0.4, mx_noise_float(vec3(x.mul(14), y.mul(30), z))).mul(0.35).add(0.75)) },
+  bass: {
+    size: [0.4, 0.55],
+    deep: 1.15,
+    speed: 0.5,
+    spread: 0,
+    solo: true,
+    reach: 5,
+    centre: [-1, -15],
+    height: [1, 4],
+    shine: 0.3,
+    tone: (x, y, z) =>
+      silverSides(x, y, "#3c4428", "#a8a68a").mul(
+        smoothstep(0.1, 0.4, mx_noise_float(vec3(x.mul(14), y.mul(30), z)))
+          .mul(0.35)
+          .add(0.75)
+      )
+  },
   chromis: { size: [0.08, 0.11], deep: 1.4, speed: 1, spread: 1.1, solo: false, height: [1.5, 4], shine: 0.6, tone: (x, y) => mix(color("#3aa0e8"), color("#6ad8c8"), smoothstep(0.03, -0.03, y)) },
   tang: { size: [0.17, 0.22], deep: 2.2, speed: 0.6, spread: 2.5, solo: false, height: [0.8, 2.5], shine: 0.3, tone: () => color("#ffd800") },
   clown: {
@@ -86,10 +130,51 @@ const KINDS: Record<School["kind"], Kind> = {
       return mix(mix(color("#ff7010"), color("#101010"), edge), color("#ffffff"), white);
     }
   },
-  parrot: { size: [0.45, 0.6], deep: 1.4, speed: 0.45, spread: 0, solo: true, height: [0.6, 2], shine: 0.3, tone: (x, y, z, hue) => mix(color("#1ab5a0"), color("#e86aa0"), smoothstep(0.2, 0.6, mx_noise_float(vec3(x.mul(12), y.mul(20), hue.mul(10))))) },
-  cod: { size: [0.16, 0.24], deep: 0.85, speed: 0.8, spread: 1.6, solo: false, height: [1, 4], shine: 0.5, tone: (x, y) => silverSides(x, y, "#5a5a48", "#c8ccc4").mul(smoothstep(0.2, 0.5, mx_noise_float(vec3(x.mul(30), y.mul(40), 1))).mul(0.2).add(0.9)) },
-  jack: { size: [0.14, 0.2], deep: 1.25, speed: 1.1, spread: 1.4, solo: false, height: [5, 7.6], shine: 1, tone: (x, y) => mix(silverSides(x, y, "#2a5a8a", "#e0eaf0"), color("#ffd040"), smoothstep(-0.32, -0.42, x)) },
-  mahi: { size: [0.9, 1.2], deep: 1.3, speed: 0.9, spread: 0, solo: true, height: [4, 7], shine: 0.7, tone: (x, y, z) => mix(mix(color("#f0d020"), color("#2a9a6a"), smoothstep(-0.02, 0.06, y)), color("#3a8ad0"), smoothstep(0.4, 0.7, mx_noise_float(vec3(x.mul(18), y.mul(25), z.mul(5)))).mul(0.5)) },
+  parrot: {
+    size: [0.45, 0.6],
+    deep: 1.4,
+    speed: 0.45,
+    spread: 0,
+    solo: true,
+    height: [0.6, 2],
+    shine: 0.3,
+    tone: (x, y, z, hue) => mix(color("#1ab5a0"), color("#e86aa0"), smoothstep(0.2, 0.6, mx_noise_float(vec3(x.mul(12), y.mul(20), hue.mul(10)))))
+  },
+  cod: {
+    size: [0.16, 0.24],
+    deep: 0.85,
+    speed: 0.8,
+    spread: 1.6,
+    solo: false,
+    height: [1, 4],
+    shine: 0.5,
+    tone: (x, y) =>
+      silverSides(x, y, "#5a5a48", "#c8ccc4").mul(
+        smoothstep(0.2, 0.5, mx_noise_float(vec3(x.mul(30), y.mul(40), 1)))
+          .mul(0.2)
+          .add(0.9)
+      )
+  },
+  jack: {
+    size: [0.14, 0.2],
+    deep: 1.25,
+    speed: 1.1,
+    spread: 1.4,
+    solo: false,
+    height: [5, 7.6],
+    shine: 1,
+    tone: (x, y) => mix(silverSides(x, y, "#2a5a8a", "#e0eaf0"), color("#ffd040"), smoothstep(-0.32, -0.42, x))
+  },
+  mahi: {
+    size: [0.9, 1.2],
+    deep: 1.3,
+    speed: 0.9,
+    spread: 0,
+    solo: true,
+    height: [4, 7],
+    shine: 0.7,
+    tone: (x, y, z) => mix(mix(color("#f0d020"), color("#2a9a6a"), smoothstep(-0.02, 0.06, y)), color("#3a8ad0"), smoothstep(0.4, 0.7, mx_noise_float(vec3(x.mul(18), y.mul(25), z.mul(5)))).mul(0.5))
+  },
   seabass: {
     size: [1.4, 1.9],
     deep: 1.25,
@@ -100,7 +185,12 @@ const KINDS: Record<School["kind"], Kind> = {
     reach: 7,
     centre: [2, -21],
     shine: 0.2,
-    tone: (x, y, z) => mix(color("#3a3a34"), color("#5a564a"), smoothstep(0.02, -0.06, y)).mul(smoothstep(0.55, 0.7, mx_noise_float(vec3(x.mul(16), y.mul(16), z.mul(4)))).mul(-0.45).add(1))
+    tone: (x, y, z) =>
+      mix(color("#3a3a34"), color("#5a564a"), smoothstep(0.02, -0.06, y)).mul(
+        smoothstep(0.55, 0.7, mx_noise_float(vec3(x.mul(16), y.mul(16), z.mul(4))))
+          .mul(-0.45)
+          .add(1)
+      )
   },
   shark: {
     shape: "shark",
@@ -113,7 +203,12 @@ const KINDS: Record<School["kind"], Kind> = {
     centre: [4, -24],
     height: [1.5, 5],
     shine: 0.15,
-    tone: (x, y, z) => mix(color("#d8d4c8"), color("#6a6458"), smoothstep(-0.04, 0.02, y)).mul(smoothstep(0.6, 0.75, mx_noise_float(vec3(x.mul(30), y.mul(30), z.mul(6)))).mul(-0.4).add(1))
+    tone: (x, y, z) =>
+      mix(color("#d8d4c8"), color("#6a6458"), smoothstep(-0.04, 0.02, y)).mul(
+        smoothstep(0.6, 0.75, mx_noise_float(vec3(x.mul(30), y.mul(30), z.mul(6))))
+          .mul(-0.4)
+          .add(1)
+      )
   },
   // Far out in the haze, seen only as shapes: a few big sharks on a wide loop, and a great school of jacks.
   farshark: {
@@ -130,7 +225,18 @@ const KINDS: Record<School["kind"], Kind> = {
     tone: () => color("#3a3c3a")
   },
   farjack: { size: [0.3, 0.42], deep: 1.2, speed: 0.9, spread: 2.5, solo: false, orbit: 1.2, centre: [0, -24], height: [3.5, 7], shine: 0.6, tone: (x, y) => silverSides(x, y, "#2a4a60", "#b8c4c8") },
-  yellowtail: { size: [0.55, 0.75], deep: 0.9, speed: 0.9, spread: 3, solo: false, orbit: 1, centre: [-3, -19], height: [3, 6], shine: 0.8, tone: (x, y) => mix(silverSides(x, y, "#3a5a70", "#e0e6ea"), color("#ffd040"), max(smoothstep(-0.32, -0.42, x), smoothstep(0.006, 0, abs(y.sub(0.005))))) }
+  yellowtail: {
+    size: [0.55, 0.75],
+    deep: 0.9,
+    speed: 0.9,
+    spread: 3,
+    solo: false,
+    orbit: 1,
+    centre: [-3, -19],
+    height: [3, 6],
+    shine: 0.8,
+    tone: (x, y) => mix(silverSides(x, y, "#3a5a70", "#e0e6ea"), color("#ffd040"), max(smoothstep(-0.32, -0.42, x), smoothstep(0.006, 0, abs(y.sub(0.005)))))
+  }
 };
 
 // One unit long, head at +x, built from rings round a body that is deepest a third back from the head, narrowing to a
@@ -170,13 +276,57 @@ function fishShape(along = 30, round = 16) {
   trunk.computeVertexNormals();
   return withFins(trunk, [
     // A forked tail.
-    fan([-0.34, 0, 0], [[-0.43, 0.02], [-0.55, 0.15], [-0.5, 0.12], [-0.45, 0.03], [-0.44, 0], [-0.45, -0.03], [-0.5, -0.12], [-0.55, -0.15], [-0.43, -0.02]]),
+    fan(
+      [-0.34, 0, 0],
+      [
+        [-0.43, 0.02],
+        [-0.55, 0.15],
+        [-0.5, 0.12],
+        [-0.45, 0.03],
+        [-0.44, 0],
+        [-0.45, -0.03],
+        [-0.5, -0.12],
+        [-0.55, -0.15],
+        [-0.43, -0.02]
+      ]
+    ),
     // A long fin down the back, spiny and taller in front, and one under the tail, both grown from the body's outline.
-    median((x) => profile(x), 0.19, -0.25, (t) => 0.07 * Math.min(1, t / 0.1) * (1 - 0.35 * t) * Math.min(1, (1 - t) / 0.18), 0.02),
-    median((x) => -profile(x) * 0.92, -0.05, -0.25, (t) => -0.055 * Math.min(1, t / 0.25) * Math.min(1, (1 - t) / 0.4), 0.03),
+    median(
+      (x) => profile(x),
+      0.19,
+      -0.25,
+      (t) => 0.07 * Math.min(1, t / 0.1) * (1 - 0.35 * t) * Math.min(1, (1 - t) / 0.18),
+      0.02
+    ),
+    median(
+      (x) => -profile(x) * 0.92,
+      -0.05,
+      -0.25,
+      (t) => -0.055 * Math.min(1, t / 0.25) * Math.min(1, (1 - t) / 0.4),
+      0.03
+    ),
     // A pair at the gills, splayed out, and a pair at the belly.
-    side([0.3, -0.03], [[0.3, -0.03], [0.2, -0.05], [0.16, -0.09], [0.22, -0.08]], 0.035, 0.6),
-    side([0.15, -0.085], [[0.15, -0.085], [0.06, -0.12], [0.1, -0.1]], 0.025, 0.4)
+    side(
+      [0.3, -0.03],
+      [
+        [0.3, -0.03],
+        [0.2, -0.05],
+        [0.16, -0.09],
+        [0.22, -0.08]
+      ],
+      0.035,
+      0.6
+    ),
+    side(
+      [0.15, -0.085],
+      [
+        [0.15, -0.085],
+        [0.06, -0.12],
+        [0.1, -0.1]
+      ],
+      0.025,
+      0.4
+    )
   ]);
 }
 
@@ -215,12 +365,40 @@ function sharkShape(along = 34, round = 16) {
   trunk.setIndex(idx);
   trunk.computeVertexNormals();
   return withFins(trunk, [
-    fan([-0.32, 0.005, 0], [[-0.36, 0.02], [-0.47, 0.13], [-0.5, 0.15], [-0.47, 0.09], [-0.42, 0.01], [-0.4, -0.02], [-0.44, -0.07], [-0.38, -0.04]]),
+    fan(
+      [-0.32, 0.005, 0],
+      [
+        [-0.36, 0.02],
+        [-0.47, 0.13],
+        [-0.5, 0.15],
+        [-0.47, 0.09],
+        [-0.42, 0.01],
+        [-0.4, -0.02],
+        [-0.44, -0.07],
+        [-0.38, -0.04]
+      ]
+    ),
     // The tall fin on the back, swept back, a small second one behind it, and one underneath, grown from the body.
     median(top, 0.13, -0.05, (t) => 0.13 * Math.min(t / 0.55, (1 - t) / 0.45) ** 0.8, 0.5),
     median(top, -0.17, -0.235, (t) => 0.035 * Math.min(t / 0.5, (1 - t) / 0.5), 0.4),
-    median((x) => -top(x) * 0.7, -0.14, -0.215, (t) => -0.03 * Math.min(t / 0.5, (1 - t) / 0.5), 0.4),
-    side([0.2, -0.04], [[0.21, -0.04], [0.06, -0.09], [0.03, -0.12], [0.12, -0.05]], 0.06, 0.25)
+    median(
+      (x) => -top(x) * 0.7,
+      -0.14,
+      -0.215,
+      (t) => -0.03 * Math.min(t / 0.5, (1 - t) / 0.5),
+      0.4
+    ),
+    side(
+      [0.2, -0.04],
+      [
+        [0.21, -0.04],
+        [0.06, -0.09],
+        [0.03, -0.12],
+        [0.12, -0.05]
+      ],
+      0.06,
+      0.25
+    )
   ]);
 }
 
@@ -296,8 +474,24 @@ const visitPass = new THREE.Vector3();
 // Where a visiting school swirls: a couple of metres in front of the eye's start and a little above it.
 const VISIT = [1.9, 1.8, 5.0];
 const scratchLoop = new THREE.Vector3();
+// Reused by every school's step, so a frame of swimming makes no garbage.
+const leadAt = new THREE.Vector3();
+const aheadAt = new THREE.Vector3();
+const towardFish = new THREE.Vector3();
 
-type Fish = { kind: Kind; count: number; position: Float32Array; velocity: Float32Array; heading: Float32Array; slot: Float32Array; home: Float32Array; size: Float32Array; beat: Float32Array; effort: Float32Array; curve: Float32Array };
+type Fish = {
+  kind: Kind;
+  count: number;
+  position: Float32Array;
+  velocity: Float32Array;
+  heading: Float32Array;
+  slot: Float32Array;
+  home: Float32Array;
+  size: Float32Array;
+  beat: Float32Array;
+  effort: Float32Array;
+  curve: Float32Array;
+};
 
 class Shoal {
   fish: Fish;
@@ -312,7 +506,19 @@ class Shoal {
     const kind = KINDS[school.kind];
     const random = (this.random = lehmer(seed));
     const n = school.count;
-    const fish: Fish = { kind, count: n, position: new Float32Array(n * 3), velocity: new Float32Array(n * 3), heading: new Float32Array(n * 3), slot: new Float32Array(n * 3), home: new Float32Array(n * 3), size: new Float32Array(n), beat: new Float32Array(n), effort: new Float32Array(n), curve: new Float32Array(n) };
+    const fish: Fish = {
+      kind,
+      count: n,
+      position: new Float32Array(n * 3),
+      velocity: new Float32Array(n * 3),
+      heading: new Float32Array(n * 3),
+      slot: new Float32Array(n * 3),
+      home: new Float32Array(n * 3),
+      size: new Float32Array(n),
+      beat: new Float32Array(n),
+      effort: new Float32Array(n),
+      curve: new Float32Array(n)
+    };
     this.phase = random() * 10;
     for (let i = 0; i < n; i++) {
       // A place in the school: in a squashed ball, thicker in the middle.
@@ -356,7 +562,11 @@ class Shoal {
 
   private loop(a: number, o: number, out: THREE.Vector3) {
     const [cx, cz] = this.fish.kind.centre ?? [0, 0];
-    return out.set((Math.cos(a) * 6 + Math.sin(a * 2.3) * 1.5) * o + cx, (this.fish.kind.height[0] + this.fish.kind.height[1]) / 2 + Math.sin(a * 1.7) * 1.2, (Math.sin(a) * 4.5 + Math.cos(a * 1.3) * 1.5) * o - 1 + cz);
+    return out.set(
+      (Math.cos(a) * 6 + Math.sin(a * 2.3) * 1.5) * o + cx,
+      (this.fish.kind.height[0] + this.fish.kind.height[1]) / 2 + Math.sin(a * 1.7) * 1.2,
+      (Math.sin(a) * 4.5 + Math.cos(a * 1.3) * 1.5) * o - 1 + cz
+    );
   }
 
   step(delta: number, stirs: Stir[]) {
@@ -364,8 +574,8 @@ class Shoal {
     this.time += delta;
     const f = this.fish;
     const k = f.kind;
-    const lead = this.leader(this.time, new THREE.Vector3());
-    const ahead = this.leader(this.time + 0.5, new THREE.Vector3()).sub(lead);
+    const lead = this.leader(this.time, leadAt);
+    const ahead = this.leader(this.time + 0.5, aheadAt).sub(lead);
     // How the leader is going, for each fish to match.
     const lvx = ahead.x / 0.5;
     const lvy = ahead.y / 0.5;
@@ -373,7 +583,7 @@ class Shoal {
     const turn = Math.atan2(ahead.z, ahead.x);
     const c = Math.cos(turn);
     const s = Math.sin(turn);
-    const toP = new THREE.Vector3();
+    const toP = towardFish;
     for (let i = 0; i < f.count; i++) {
       const o = i * 3;
       let tx: number;
@@ -531,7 +741,21 @@ export function Fishes({ schools, active, seed }: { schools: School[]; active: b
         geometry.setAttribute("aFacing", facing);
         geometry.setAttribute("aSwim", swim);
         geometry.instanceCount = school.count;
-        for (let i = 0; i < school.count; i++) facing.array[i * 4 + 3] = Math.random() * 100;
+        // Each fish's own seed (its fins' rhythm, its hue), kept with it when the fish in view are packed to the front.
+        const seeds = new Float32Array(school.count);
+        for (let i = 0; i < school.count; i++) seeds[i] = facing.array[i * 4 + 3] = Math.random() * 100;
+        // How far any point of a fish reaches from its middle, per metre of its length: the shape's own extent, made deep
+        // as the kind is, its sides swung out by the tail's beat and its turns (posed(), below).
+        let rx = 0;
+        let ry = 0;
+        let rz = 0;
+        const shapePoints = shape.getAttribute("position");
+        for (let i = 0; i < shapePoints.count; i++) {
+          rx = Math.max(rx, Math.abs(shapePoints.getX(i)));
+          ry = Math.max(ry, Math.abs(shapePoints.getY(i)));
+          rz = Math.max(rz, Math.abs(shapePoints.getZ(i)));
+        }
+        const reach = Math.hypot(rx, ry * kind.deep, rz * 1.4 + 0.4);
 
         const A = attribute("aAt", "vec4") as any;
         const H = attribute("aFacing", "vec4") as any;
@@ -546,10 +770,17 @@ export function Fishes({ schools, active, seed }: { schools: School[]; active: b
           // tail, which sways about a tenth of a length each way at full effort; the tail fin follows the bend on through.
           const envelope = back.mul(back).mul(0.85).add(back.mul(0.1)).add(0.05) as any;
           const beat = sin(S.x.sub(back.mul(5.6))) as any;
-          const bend = beat.mul(envelope).mul(S.y.mul(0.11)).add(S.z.mul(p.x.sub(0.1).mul(p.x.sub(0.1)))) as any;
+          const bend = beat
+            .mul(envelope)
+            .mul(S.y.mul(0.11))
+            .add(S.z.mul(p.x.sub(0.1).mul(p.x.sub(0.1)))) as any;
           // The paired fins row in and out from the flanks, hardest when the fish hangs still and holds its place by them.
           const row = float(1.15).sub(S.y) as any;
-          const out = fin.mul(smoothstep(0.02, 0.05, abs(p.z))).mul(sin(sea.clock.mul(3.1).add(H.w.mul(2))).mul(row).mul(shark ? 0.08 : 0.35)) as any;
+          const out = fin.mul(smoothstep(0.02, 0.05, abs(p.z))).mul(
+            sin(sea.clock.mul(3.1).add(H.w.mul(2)))
+              .mul(row)
+              .mul(shark ? 0.08 : 0.35)
+          ) as any;
           const local = vec3(p.x, p.y.mul(kind.deep), p.z.mul(out.add(1)).add(bend)) as any;
           const f = normalize(H.xyz.add(vec3(1e-4, 0, 0))) as any;
           const level = normalize(vec3(f.z.negate(), 0, f.x).add(vec3(0, 0, 1e-4))) as any;
@@ -575,9 +806,15 @@ export function Fishes({ schools, active, seed }: { schools: School[]; active: b
         const fromEye = local.xy.sub(eyeAt.xy).length() as any;
         const side = smoothstep(0.004, 0.012, abs(local.z)).mul(finned.oneMinus()) as any;
         const pupil = smoothstep(eyeSize * 0.62, eyeSize * 0.5, fromEye).mul(side) as any;
-        const ring = smoothstep(eyeSize, eyeSize * 0.85, fromEye).mul(side).sub(pupil).max(0) as any;
+        const ring = smoothstep(eyeSize, eyeSize * 0.85, fromEye)
+          .mul(side)
+          .sub(pupil)
+          .max(0) as any;
         const gill = shark
-          ? smoothstep(0.003, 0.0015, abs(local.x.sub(0.3).mod(0.016).sub(0.008))).mul(smoothstep(0.34, 0.33, local.x)).mul(smoothstep(0.25, 0.26, local.x)).mul(smoothstep(0.03, 0.02, abs(local.y)))
+          ? smoothstep(0.003, 0.0015, abs(local.x.sub(0.3).mod(0.016).sub(0.008)))
+              .mul(smoothstep(0.34, 0.33, local.x))
+              .mul(smoothstep(0.25, 0.26, local.x))
+              .mul(smoothstep(0.03, 0.02, abs(local.y)))
           : smoothstep(0.004, 0.0015, abs(local.x.sub(float(0.335).sub(local.y.mul(local.y).mul(6))))).mul(smoothstep(0.075, 0.05, abs(local.y)));
         // Scales on a bony fish: rows of them, each row set half a scale over, each scale's rounded edge lying back
         // toward the tail, a little darker, and its face catching the light. Only drawn where a fish is big enough on
@@ -589,10 +826,15 @@ export function Fishes({ schools, active, seed }: { schools: School[]; active: b
               const row = sy.floor() as any;
               const sx = local.x.mul(44).add(row.mod(2).mul(0.5)) as any;
               const cell = vec3(sx.fract(), sy.fract(), 0) as any;
-              const d = cell.xy.sub(vec3(1, 0.5, 0).xy).mul(vec3(1, 1.15, 0).xy).length() as any;
+              const d = cell.xy
+                .sub(vec3(1, 0.5, 0).xy)
+                .mul(vec3(1, 1.15, 0).xy)
+                .length() as any;
               const edge = smoothstep(0.78, 0.92, d).mul(smoothstep(1.05, 0.95, d)) as any;
               const face = smoothstep(0.95, 0.2, d).mul(0.08) as any;
-              const close = smoothstep(9, 3, positionWorld.sub(cameraPosition).length().div(A.w)).mul(finned.oneMinus()).mul(smoothstep(0.42, 0.36, local.x)) as any;
+              const close = smoothstep(9, 3, positionWorld.sub(cameraPosition).length().div(A.w))
+                .mul(finned.oneMinus())
+                .mul(smoothstep(0.42, 0.36, local.x)) as any;
               return float(1).add(face.sub(edge.mul(0.22)).mul(close));
             })();
         const skin = kind.tone(local.x, local.y, local.z, H.w.fract()).mul(scaled) as any;
@@ -602,44 +844,60 @@ export function Fishes({ schools, active, seed }: { schools: School[]; active: b
         material.colorNode = tone;
         // Silver sides flash as a fish turns its flank to the light.
         const V = normalize(cameraPosition.sub(positionWorld)) as any;
-        const flash = pow(max(normal.dot(normalize(V.add(sea.toSun))), 0), 12).mul(kind.shine).mul(sea.power).mul(0.4) as any;
+        const flash = pow(max(normal.dot(normalize(V.add(sea.toSun))), 0), 12)
+          .mul(kind.shine)
+          .mul(sea.power)
+          .mul(0.4) as any;
         underSea(material, tone, { normal, caustics: false, through: tone.mul(finned).mul(0.08), extra: sea.sun.mul(flash).add(haze(normal).mul(kind.shine * 0.25)) });
         const mesh = new THREE.Mesh(geometry, material);
         mesh.frustumCulled = false;
-        return { shoal, mesh, at, facing, swim };
+        return { shoal, mesh, geometry, at, facing, swim, seeds, reach };
       }),
     [schools, shapes, seed]
   );
   useDispose(shapes.fish, shapes.shark, shapes.small, shapes.tiny, shapes.far, ...built.flatMap((b) => [b.mesh.geometry, b.mesh.material as THREE.Material]));
 
+  // Stepped and sent once the eye is placed for the frame (see cull.ts): only the fish that may be in view are packed to
+  // the front of the buffers and drawn, as each costs its whole body's vertex work wherever it is. At least one is always
+  // drawn, so the pipeline stays built.
+  const camera = useThree((state) => state.camera);
   useFrame((_, raw) => {
     if (!active) return;
     const delta = Math.min(raw, 1 / 20);
     const live = scenePhase.current === "live";
-    for (const { shoal, at, facing, swim } of built) {
+    look(camera);
+    for (const { shoal, geometry, at, facing, swim, seeds, reach } of built) {
       if (live) shoal.seen += delta;
       shoal.step(delta, stirs);
       const f = shoal.fish;
       const a = at.array as Float32Array;
       const h = facing.array as Float32Array;
       const w = swim.array as Float32Array;
+      let n = 0;
       for (let i = 0; i < f.count; i++) {
-        w[i * 4] = f.beat[i];
-        w[i * 4 + 1] = f.effort[i];
-        w[i * 4 + 2] = f.curve[i];
-        a[i * 4] = f.position[i * 3];
-        a[i * 4 + 1] = f.position[i * 3 + 1];
-        a[i * 4 + 2] = f.position[i * 3 + 2];
-        a[i * 4 + 3] = f.size[i];
-        h[i * 4] = f.heading[i * 3];
-        h[i * 4 + 1] = f.heading[i * 3 + 1];
-        h[i * 4 + 2] = f.heading[i * 3 + 2];
+        if (!seen(f.position[i * 3], f.position[i * 3 + 1], f.position[i * 3 + 2], f.size[i] * reach)) continue;
+        const o = n * 4;
+        w[o] = f.beat[i];
+        w[o + 1] = f.effort[i];
+        w[o + 2] = f.curve[i];
+        a[o] = f.position[i * 3];
+        a[o + 1] = f.position[i * 3 + 1];
+        a[o + 2] = f.position[i * 3 + 2];
+        a[o + 3] = f.size[i];
+        h[o] = f.heading[i * 3];
+        h[o + 1] = f.heading[i * 3 + 1];
+        h[o + 2] = f.heading[i * 3 + 2];
+        h[o + 3] = seeds[i];
+        n++;
       }
-      at.needsUpdate = true;
-      facing.needsUpdate = true;
-      swim.needsUpdate = true;
+      // None in view: the one still drawn, to keep its pipeline built, is shrunk to nothing, so no fish is left behind.
+      if (n === 0) a[3] = 0;
+      sendFirst(at, n);
+      sendFirst(facing, n);
+      sendFirst(swim, n);
+      geometry.instanceCount = Math.max(1, n);
     }
-  });
+  }, CULL);
 
   return (
     <>
@@ -697,7 +955,15 @@ export function Jellies({ count }: { count: number }) {
     // The bell squeezes and opens; the tentacles trail and wave below.
     const squeeze = float(1).sub(pulse.mul(0.12).mul(isBell)) as any;
     const trail = p.y.negate().max(0) as any;
-    const wave = (vec3 as any)((sin as any)(t.mul(0.9).add(seed).add(trail.mul(1.6))).mul(trail).mul(0.12), 0, (cos as any)(t.mul(0.7).add(seed).add(trail.mul(1.3))).mul(trail).mul(0.12)) as any;
+    const wave = (vec3 as any)(
+      (sin as any)(t.mul(0.9).add(seed).add(trail.mul(1.6)))
+        .mul(trail)
+        .mul(0.12),
+      0,
+      (cos as any)(t.mul(0.7).add(seed).add(trail.mul(1.3)))
+        .mul(trail)
+        .mul(0.12)
+    ) as any;
     const local = vec3(p.x.mul(squeeze), p.y.mul(isBell.mul(pulse.mul(0.15).add(0.85)).add(isBell.oneMinus())), p.z.mul(squeeze)).add(wave) as any;
     const drift = vec3(sin(t.mul(0.05).add(seed)).mul(1.5), sin(t.mul(0.08).add(seed.mul(1.3))).mul(0.8), cos(t.mul(0.04).add(seed)).mul(1.5)) as any;
     const centre = A.xyz.add(drift) as any;
@@ -708,7 +974,11 @@ export function Jellies({ count }: { count: number }) {
       const body = isBell.mul(0.25).add(rim.mul(0.9)).add(isBell.oneMinus().mul(0.35)) as any;
       const tint = mix(color("#ff9ad8"), color("#8ad8ff"), (mx_noise_float(centre.mul(0.3)) as any).mul(0.5).add(0.5)) as any;
       const d = positionWorld.sub(cameraPosition).length() as any;
-      const lit = sea.shallow.mul(0.4).add(sea.sun.mul(sea.power).mul(0.1)).add(tint.mul(sea.glow.mul(0.6).add(0.1))).add(tint.mul(stirred(centre).mul(4))) as any;
+      const lit = sea.shallow
+        .mul(0.4)
+        .add(sea.sun.mul(sea.power).mul(0.1))
+        .add(tint.mul(sea.glow.mul(0.6).add(0.1)))
+        .add(tint.mul(stirred(centre).mul(4))) as any;
       return vec4(lit.mul(body).mul(through(d)).mul(0.6), 1);
     })() as any;
     const mesh = new THREE.Mesh(geometry, material);
@@ -719,4 +989,3 @@ export function Jellies({ count }: { count: number }) {
   useDispose(mesh.geometry, material);
   return <primitive object={mesh} />;
 }
-

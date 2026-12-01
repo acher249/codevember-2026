@@ -7,6 +7,7 @@ import { useDispose } from "../shared/engine/dispose";
 import { lehmer } from "../shared/engine/random";
 import { loadRetried, suspendRetried } from "../shared/engine/retry";
 import { underCanvas } from "./canvas";
+import { mergeStatic } from "./merge";
 import { painting, ROOM, spills } from "./studio";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- TSL's node types do not model every operator. */
@@ -365,6 +366,10 @@ export function Gallery() {
     wood.colorNode = color("#c9b293") as any;
     table(k, [2.6, 0, -3.9], 0, wood, 41);
     leaning(k, [[4.3, 0.6, -Math.PI / 2, 1.3, 0.1], [4.25, 0.8, -Math.PI / 2, 1.0, 0.12], [4.3, 2.4, -Math.PI / 2, 1.5, 0.09], [-1.4, -4.3, 0, 1.1, 0.12], [-0.3, -4.32, 0, 0.8, 0.14]], 520);
+    // Every wall block, glazing bar, pane, table leg, brush and softbox part that shares a material drawn as one: about
+    // 75 draws fewer in the scene pass and again in each shadow map, the same triangles. None of these materials reads
+    // positionLocal; the glass jars stay apart, since transmission is drawn in a pass of its own.
+    k.geometries.push(...mergeStatic(k.group, (m) => (m as THREE.MeshPhysicalNodeMaterial).transmission > 0 || m.transparent));
     return k;
   }, [concrete]);
   useDispose(...parts.geometries, ...parts.materials, ...parts.textures);

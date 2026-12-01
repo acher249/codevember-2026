@@ -33,10 +33,16 @@ async function loadTexture(url: string, colour: boolean) {
   return texture;
 }
 
+// Only the shapes are taken from each glTF, never its materials, so the images those name are not fetched or decoded at
+// all (three 2k images for the rocks alone): each is answered with a single blank pixel instead.
+const BLANK = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+const shapesOnly = new THREE.LoadingManager();
+shapesOnly.setURLModifier((url) => (/\.(jpe?g|png|webp)$/i.test(url) ? BLANK : url));
+
 // Pulled out of the glTF as plain geometry, standing on y = 0 and centred, so that each can be instanced on its own.
 async function loadPlant(name: string, resolution: string): Promise<Plant> {
   const [gltf, diffuse, normal] = await Promise.all([
-    loadRetried(new GLTFLoader(), `${ROOT}/${name}/${name}.gltf`),
+    loadRetried(new GLTFLoader(shapesOnly), `${ROOT}/${name}/${name}.gltf`),
     loadTexture(`${ROOT}/${name}/textures/${name}_diff_${resolution}.jpg`, true),
     loadTexture(`${ROOT}/${name}/textures/${name}_nor_gl_${resolution}.jpg`, false)
   ]);

@@ -10,6 +10,9 @@ import { useQuality } from "../shared/engine/quality";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- TSL's node types do not model every operator. */
 
+// The quality tiers in order, to tell a step up from a step down.
+const RANK = { low: 0, medium: 1, high: 2 } as const;
+
 // The air the bird flies through. Each wing is a lifting surface: a vortex bound along its bones, and behind it a wake
 // laid down as it goes, a ladder of vortex rings, one for each moment of the wing's past, each as strong as the wing was
 // lifting then. A steady glide leaves two trailing vortices from the tips; a wingbeat, lifting hard on the way down and
@@ -165,7 +168,15 @@ function makeField() {
       const n = Math.min(segments.length, 512);
       for (let i = 0; i < n; i++) {
         const sg = segments[i];
-        PACKED.set([sg.a.x, sg.a.y, sg.a.z, sg.b.x, sg.b.y, sg.b.z, sg.gamma / (4 * Math.PI)], i * 7);
+        // Written in place: an array a segment a frame was only garbage.
+        const o = i * 7;
+        PACKED[o] = sg.a.x;
+        PACKED[o + 1] = sg.a.y;
+        PACKED[o + 2] = sg.a.z;
+        PACKED[o + 3] = sg.b.x;
+        PACKED[o + 4] = sg.b.y;
+        PACKED[o + 5] = sg.b.z;
+        PACKED[o + 6] = sg.gamma / (4 * Math.PI);
       }
       packed = n;
     },
@@ -263,14 +274,20 @@ function sprites(count: number) {
 }
 
 // Somewhere to release from: across the span ahead of the bird, in rows close about the wing's plane.
+const ROWS = [-0.22, -0.1, -0.04, 0.03, 0.08, 0.16];
 function release(field: Field, random: () => number, out: THREE.Vector3) {
-  const rows = [-0.22, -0.1, -0.04, 0.03, 0.08, 0.16];
+  const rows = ROWS;
   return out.set(field.centre.x + (random() * 2 - 1) * 1.25, field.centre.y + rows[Math.floor(random() * rows.length)] + (random() - 0.5) * 0.02, AHEAD);
 }
 
 export function Airflow({ on, style }: { on: boolean; style: string }) {
   const { tier } = useQuality();
-  const scale = tier === "low" ? 0.45 : tier === "medium" ? 0.7 : 1;
+  // Counts by the highest tier seen this visit: a tier picked higher by hand rebuilds them as before, but Auto stepping
+  // down never rebuilds the particles and their materials.
+  const highest = useRef(tier);
+  if (RANK[tier] > RANK[highest.current]) highest.current = tier;
+  const used = highest.current;
+  const scale = used === "low" ? 0.45 : used === "medium" ? 0.7 : 1;
   const shown = useRef(0);
   // The air's own clock, which runs slow in slow motion.
   const clock = useRef(0);
@@ -288,7 +305,13 @@ export function Airflow({ on, style }: { on: boolean; style: string }) {
     const lineCount = Math.round(1920 * scale);
     const TRAIL = 36;
     const streaks = fatLines(lineCount * (TRAIL - 1), 1.6);
-    const tracers = Array.from({ length: lineCount }, () => ({ at: new THREE.Vector3(), induced: new THREE.Vector3(), trail: Array.from({ length: TRAIL }, () => new THREE.Vector3()), speed: SPEED, fresh: true }));
+    const tracers = Array.from({ length: lineCount }, () => ({
+      at: new THREE.Vector3(),
+      induced: new THREE.Vector3(),
+      trail: Array.from({ length: TRAIL }, () => new THREE.Vector3()),
+      speed: SPEED,
+      fresh: true
+    }));
     return { cores, coreLines, swirl, swirlers, streaks, tracers, TRAIL };
   }, [scale]);
 
@@ -333,12 +356,12 @@ export function Airflow({ on, style }: { on: boolean; style: string }) {
       const line = (a: THREE.Vector3, b: THREE.Vector3, strength: number, ageing = 1) => {
         if (k >= 400) return;
         const g = (0.3 + 0.7 * Math.min(1, Math.abs(strength) * 2)) * fade * ageing;
-        const at = [a.x, a.y, a.z, b.x, b.y, b.z];
-        cores.positions.set(at, k * 6);
-        coreLines.positions.set(at, k * 6);
+        const o = k * 6;
+        put6(cores.positions, o, a.x, a.y, a.z, b.x, b.y, b.z);
+        put6(coreLines.positions, o, a.x, a.y, a.z, b.x, b.y, b.z);
         const glow = g * 0.35;
-        cores.colours.set([0.25 * glow, 0.6 * glow, glow, 0.25 * glow, 0.6 * glow, glow], k * 6);
-        coreLines.colours.set([0.8 * g, 0.95 * g, g, 0.8 * g, 0.95 * g, g], k * 6);
+        put6(cores.colours, o, 0.25 * glow, 0.6 * glow, glow, 0.25 * glow, 0.6 * glow, glow);
+        put6(coreLines.colours, o, 0.8 * g, 0.95 * g, g, 0.8 * g, 0.95 * g, g);
         k++;
       };
       for (const [i, w] of flow.wings.entries()) {
@@ -367,7 +390,10 @@ export function Airflow({ on, style }: { on: boolean; style: string }) {
           if (i % 5 < 2) {
             const angle = random() * Math.PI * 2;
             const radius = 0.02 + random() * 0.07;
-            p.at.copy(w.points[3]).addScaledVector(w.up, Math.cos(angle) * radius).add(work.a.set(Math.sin(angle) * radius * Math.sign(w.points[3].x || 1), 0, 0));
+            p.at
+              .copy(w.points[3])
+              .addScaledVector(w.up, Math.cos(angle) * radius)
+              .add(work.a.set(Math.sin(angle) * radius * Math.sign(w.points[3].x || 1), 0, 0));
             p.at.addScaledVector(w.back, random() * 0.05);
           } else {
             // Somewhere along the span, just behind the trailing edge there.
@@ -418,8 +444,8 @@ export function Airflow({ on, style }: { on: boolean; style: string }) {
           const b = p.trail[i + 1];
           const f0 = bright * (1 - i / (TRAIL - 1));
           const f1 = bright * (1 - (i + 1) / (TRAIL - 1));
-          streaks.positions.set([a.x, a.y, a.z, b.x, b.y, b.z], o);
-          streaks.colours.set([colour.r * f0, colour.g * f0, colour.b * f0, colour.r * f1, colour.g * f1, colour.b * f1], o);
+          put6(streaks.positions, o, a.x, a.y, a.z, b.x, b.y, b.z);
+          put6(streaks.colours, o, colour.r * f0, colour.g * f0, colour.b * f0, colour.r * f1, colour.g * f1, colour.b * f1);
           o += 6;
         }
       });
@@ -435,6 +461,17 @@ export function Airflow({ on, style }: { on: boolean; style: string }) {
       <primitive object={view.streaks.lines} />
     </>
   );
+}
+
+// Six numbers into a buffer in place. Streamlines write some 67,000 segments a frame; an array for each was a steady
+// stream of garbage and collector pauses.
+function put6(to: Float32Array, o: number, a: number, b: number, c: number, d: number, e: number, f: number) {
+  to[o] = a;
+  to[o + 1] = b;
+  to[o + 2] = c;
+  to[o + 3] = d;
+  to[o + 4] = e;
+  to[o + 5] = f;
 }
 
 function mulberry(seed: number) {

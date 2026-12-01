@@ -8,7 +8,7 @@ import type { CalendarBuilt } from "../../shared/hub/spaces/calendar";
 import { finaleHook } from "../../shared/hub/spaces/calendar";
 import { finaleActions } from "../../shared/hub/hub/state";
 import { sound } from "@/shared/engine/sound";
-import { FACE_CUBE, carve, carvingKey, letterSlots, readFaces, type Carving, type Faces } from "./carve";
+import { carve, carvingKey, letterSlots, readFaces, type Carving, type Faces } from "./carve";
 import { makePile, type Pile } from "./pile";
 import { chord, clatter, snap, tileGone, tumble, warmSound } from "./sound";
 
@@ -137,6 +137,23 @@ export default function Cubes({ built, active, onWarm }: { built: CalendarBuilt;
       const floorY = slab[13] - place.slabSpan.value.y / 2 - UNDER;
       const pile = makePile(carving, cubes, frames, floorY, slab[12]);
       pile.slabHalf.set(place.slabSpan.value.x / 2 + 0.1, place.slabSpan.value.y / 2 + 0.1);
+      // In view: any corner of the piece's box, where the calendar has it now, inside the screen.
+      const through = new THREE.Matrix4();
+      const corner = new THREE.Vector3();
+      pile.seen = (p: number) => {
+        const box = pile.pieceBox[p];
+        through.multiplyMatrices(group.matrixWorld, frames[p]);
+        let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
+        for (let k = 0; k < 8; k++) {
+          corner.set(k & 1 ? box.max.x : box.min.x, k & 2 ? box.max.y : box.min.y, k & 4 ? box.max.z : box.min.z).applyMatrix4(through).project(camera);
+          if (corner.z > 1) continue;
+          x0 = Math.min(x0, corner.x);
+          x1 = Math.max(x1, corner.x);
+          y0 = Math.min(y0, corner.y);
+          y1 = Math.max(y1, corner.y);
+        }
+        return x1 > -1 && x0 < 1 && y1 > -1 && y0 < 1;
+      };
       colour.array = pile.slotColour;
       const heatAttribute = new THREE.InstancedBufferAttribute(pile.slotHeat, 1);
       heatAttribute.setUsage(THREE.DynamicDrawUsage);
@@ -277,8 +294,10 @@ export default function Cubes({ built, active, onWarm }: { built: CalendarBuilt;
     // of the view there.
     const slots = () => {
       const e = frames[SLAB].elements;
-      let fine = 0;
-      for (let i = 0; i < rig!.carving.count; i++) if (rig!.carving.kind[i] === FACE_CUBE) fine++;
+      // As many cells as half the poster cubes that came down (chunky, as on a screen that shows the whole month), or, where
+      // only a few days came down (a phone), up to 1,800 made up with the rest, so the words are still fine enough to read.
+      const free = rig!.pile.available();
+      const fine = Math.max(free.faces * 0.5, Math.min(free.total / 2, 1800));
       const plane = e[14] + 0.9;
       group.updateMatrixWorld(true);
       raycaster.setFromCamera(ndc.set(0, 0.08), camera);
@@ -292,7 +311,7 @@ export default function Cubes({ built, active, onWarm }: { built: CalendarBuilt;
       const away = camera.position.distanceTo(group.localToWorld(centre.clone()));
       const scale = group.getWorldScale(new THREE.Vector3()).x;
       const high = (2 * away * Math.tan(THREE.MathUtils.degToRad(eye.fov / 2))) / scale;
-      return letterSlots(centre, high * eye.aspect * 0.8, high * 0.62, fine);
+      return letterSlots(centre, high * eye.aspect * 0.85, high * (eye.aspect < 1 ? 0.7 : 0.62), fine);
     };
 
     const crack = (x: number) => {
@@ -439,7 +458,13 @@ export default function Cubes({ built, active, onWarm }: { built: CalendarBuilt;
     // A click (not a drag) on a day lets it go, pushed away from where it was struck, and sets off the rest of the month
     // from there (pile.ts, spreadFrom); on the title, the same from the title. While it runs, clicks start nothing more.
     let down: { x: number; y: number } | null = null;
-    const onDown = (event: PointerEvent) => (down = { x: event.clientX, y: event.clientY });
+    // Pressed anywhere over the canvas, even through the page's layers laid over it (a tooltip, the hint), but not on a
+    // button, link or menu.
+    const onDown = (event: PointerEvent) => {
+      const bounds = dom.getBoundingClientRect();
+      const over = event.clientX >= bounds.left && event.clientX <= bounds.right && event.clientY >= bounds.top && event.clientY <= bounds.bottom;
+      down = over && !(event.target instanceof Element && event.target.closest("button, a, input, select, label")) ? { x: event.clientX, y: event.clientY } : null;
+    };
     // Where the pointer is and how fast it is going, for batting the cubes about: anywhere over the canvas (through the
     // page's layers laid over it), but not over a button or link.
     const onMove = (event: PointerEvent) => {
@@ -512,11 +537,25 @@ export default function Cubes({ built, active, onWarm }: { built: CalendarBuilt;
       if (r.pile.stage !== "standing") return;
       const targets: THREE.Object3D[] = tiles.filter((tile, i) => r.pile.isWhole(i) && tile.face.visible).map((tile) => tile.face);
       if (r.pile.isWhole(T) && title.visible) targets.push(title);
+      // The slab too, so a press in a gap between days, or on the plate round them, starts it from the nearest day.
+      if (place.slab.visible) targets.push(place.slab);
       const hit = raycaster.intersectObjects(targets, false)[0];
       if (!hit) return;
-      const piece = hit.object === title ? T : tiles.findIndex((tile) => tile.face === hit.object);
+      const point = group.worldToLocal(hit.point.clone());
+      let piece = hit.object === title ? T : tiles.findIndex((tile) => tile.face === hit.object);
+      if (hit.object === place.slab) {
+        let best = Infinity;
+        tiles.forEach((tile, i) => {
+          if (!r.pile.isWhole(i)) return;
+          const d = (frames[i].elements[12] - point.x) ** 2 + (frames[i].elements[13] - point.y) ** 2;
+          if (d < best) {
+            best = d;
+            piece = i;
+          }
+        });
+      }
       if (piece < 0) return;
-      r.pile.spreadFrom(piece, group.worldToLocal(hit.point.clone()));
+      r.pile.spreadFrom(piece, point);
     };
     // For testing from the console; `advance` runs the pile on by some seconds at once, for a slow test browser.
     const testing = {
@@ -567,7 +606,7 @@ export default function Cubes({ built, active, onWarm }: { built: CalendarBuilt;
       finaleActions.hint = "Click any day to bring it all down · sweep the pointer through the cubes";
       finaleHook.tile = onTile;
       finaleHook.frame = onFrame;
-      dom.addEventListener("pointerdown", onDown);
+      window.addEventListener("pointerdown", onDown);
       window.addEventListener("pointerup", onUp);
       window.addEventListener("pointermove", onMove);
       window.addEventListener("pointerdown", onFirst, { capture: true, once: true });
@@ -590,7 +629,7 @@ export default function Cubes({ built, active, onWarm }: { built: CalendarBuilt;
       }
       if (finaleHook.tile === onTile) delete finaleHook.tile;
       if (finaleHook.frame === onFrame) delete finaleHook.frame;
-      dom.removeEventListener("pointerdown", onDown);
+      window.removeEventListener("pointerdown", onDown);
       window.removeEventListener("pointerup", onUp);
       window.removeEventListener("pointermove", onMove);
       window.removeEventListener("pointerdown", onFirst, { capture: true });

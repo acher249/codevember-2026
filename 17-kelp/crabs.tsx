@@ -113,7 +113,8 @@ export function Crabs({ active }: { active: boolean }) {
     // Shell: brick red to red-brown above, mottled and finely granular; pale yellow beneath with red spots.
     const p = positionLocal as any;
     // Every surface finely granular: the normal tipped about by small-scale noise.
-    const grainy = (scale: number, amount: number) => normalize(normalView.add(vec3(mx_noise_float(p.mul(scale)), mx_noise_float(p.mul(scale).add(7.1)), mx_noise_float(p.mul(scale).add(13.7))).mul(amount))) as any;
+    const grainy = (scale: number, amount: number) =>
+      normalize(normalView.add(vec3(mx_noise_float(p.mul(scale)), mx_noise_float(p.mul(scale).add(7.1)), mx_noise_float(p.mul(scale).add(13.7))).mul(amount))) as any;
     // Wet chitin: a clear coat of water over a rougher shell.
     const shellMaterial = new THREE.MeshPhysicalNodeMaterial({ roughness: 0.6, metalness: 0, clearcoat: 0.55, clearcoatRoughness: 0.35 });
     shellMaterial.normalNode = grainy(90, 0.22);
@@ -134,8 +135,20 @@ export function Crabs({ active }: { active: boolean }) {
     const limbMaterial = new THREE.MeshStandardNodeMaterial({ roughness: 0.6, metalness: 0 });
     limbMaterial.normalNode = grainy(160, 0.18);
     const along = p.y as any;
-    const joint = smoothstep(0.18, 0, along).add(smoothstep(0.82, 1, along)).min(1) as any;
-    const limbTone = mix(mix(color("#521c12"), color("#7e3420"), mx_noise_float(p.mul(vec3(6, 2, 6))).mul(0.5).add(0.5)), color("#c8a088"), joint.mul(0.4)) as any;
+    const joint = smoothstep(0.18, 0, along)
+      .add(smoothstep(0.82, 1, along))
+      .min(1) as any;
+    const limbTone = mix(
+      mix(
+        color("#521c12"),
+        color("#7e3420"),
+        mx_noise_float(p.mul(vec3(6, 2, 6)))
+          .mul(0.5)
+          .add(0.5)
+      ),
+      color("#c8a088"),
+      joint.mul(0.4)
+    ) as any;
     limbMaterial.colorNode = limbTone;
     underSea(limbMaterial, limbTone);
 
@@ -182,7 +195,18 @@ export function Crabs({ active }: { active: boolean }) {
     // Rewritten whole every frame and sent once: left at the usual usage, as three's WebGPU backend sends an attribute
     // marked dynamic again for every pass it is drawn in, whether or not it has changed since.
     for (const m of meshes) m.frustumCulled = false;
-    return { meshes, bones, knobs, tips, palms, eyes, shells, shadows, geometries: [tube, cone, knob, ball, disc, back], materials: [shellMaterial, limbMaterial, tipMaterial, palmMaterial, eyeMaterial, shadowMaterial] };
+    return {
+      meshes,
+      bones,
+      knobs,
+      tips,
+      palms,
+      eyes,
+      shells,
+      shadows,
+      geometries: [tube, cone, knob, ball, disc, back],
+      materials: [shellMaterial, limbMaterial, tipMaterial, palmMaterial, eyeMaterial, shadowMaterial]
+    };
   }, [count]);
   useDispose(...parts.geometries, ...parts.materials);
 
@@ -197,10 +221,28 @@ export function Crabs({ active }: { active: boolean }) {
       const width = 0.24 + random() * 0.06;
       // Facing the eye's start, more or less.
       const heading = Math.atan2(0.9 - at.x, 7.6 - at.z) + (random() - 0.5) * 1.2;
-      const crab: Crab = { home: centre, roam: clearing.r, width, at, heading, turn: 0, speed: 0, want: 0, dir: 1, walking: false, timer: 1 + random() * 3, phase: random(), legs: [], pick: 0, picking: 0, settle: 0, random: lehmer(900 + i * 31) };
+      const crab: Crab = {
+        home: centre,
+        roam: clearing.r,
+        width,
+        at,
+        heading,
+        turn: 0,
+        speed: 0,
+        want: 0,
+        dir: 1,
+        walking: false,
+        timer: 1 + random() * 3,
+        phase: random(),
+        legs: [],
+        pick: 0,
+        picking: 0,
+        settle: 0,
+        random: lehmer(900 + i * 31)
+      };
       for (const side of [-1, 1])
         LEGS.forEach((_, n) => {
-          const set = (n % 2 === 0) === (side < 0) ? 0 : 1;
+          const set = (n % 2 === 0) === side < 0 ? 0 : 1;
           const foot = home(crab, side, n, new THREE.Vector3());
           crab.legs.push({ side, n, set, foot, from: foot.clone(), to: foot.clone(), swing: -1, swingFor: 0.2, cycle: -1 });
         });
@@ -257,10 +299,10 @@ export function Crabs({ active }: { active: boolean }) {
       for (const side of [-1, 1]) {
         const s = side;
         const lift = s > 0 ? pick : Math.max(0, pick - 0.25) / 0.75;
-        const c0 = local(pose, s * 0.24 * W, -0.04 * W, 0.18 * W, v1).clone();
-        const c1 = local(pose, s * 0.4 * W, 0.0 * W, 0.34 * W, v2).clone();
-        const c2 = local(pose, s * 0.31 * W, (0.03 - 0.16 * lift) * W, (0.48 + 0.08 * lift) * W, v3).clone();
-        const c3 = local(pose, s * 0.08 * W, (0.02 - 0.2 * lift) * W, (0.58 + 0.12 * lift) * W, v4).clone();
+        const c0 = local(pose, s * 0.24 * W, -0.04 * W, 0.18 * W, arm0);
+        const c1 = local(pose, s * 0.4 * W, 0.0 * W, 0.34 * W, arm1);
+        const c2 = local(pose, s * 0.31 * W, (0.03 - 0.16 * lift) * W, (0.48 + 0.08 * lift) * W, arm2);
+        const c3 = local(pose, s * 0.08 * W, (0.02 - 0.2 * lift) * W, (0.58 + 0.12 * lift) * W, arm3);
         bone(c0, c1, W * 0.07, 0.7, true);
         bone(c1, c2, W * 0.075, 0.75, true);
         parts.knobs.setMatrixAt(k++, m.compose(c2, q0, s3.setScalar(W * 0.05)));
@@ -276,14 +318,34 @@ export function Crabs({ active }: { active: boolean }) {
         // Fingers: on toward the middle and a little forward, the moving one opening upward.
         d2.copy(d1).addScaledVector(pose.forward, 0.35).normalize();
         const fingerLength = W * 0.2;
-        tip(v5.copy(c3).addScaledVector(d1, -W * 0.03).addScaledVector(pose.up, -W * 0.035), v6.copy(c3).addScaledVector(d2, fingerLength).addScaledVector(pose.up, -W * 0.05), W * 0.034);
-        tip(v5.copy(c3).addScaledVector(d1, -W * 0.03).addScaledVector(pose.up, W * 0.03), v6.copy(c3).addScaledVector(d2, fingerLength * 0.95).addScaledVector(pose.up, W * (-0.005 + open * 0.12)), W * 0.03);
+        tip(
+          v5
+            .copy(c3)
+            .addScaledVector(d1, -W * 0.03)
+            .addScaledVector(pose.up, -W * 0.035),
+          v6
+            .copy(c3)
+            .addScaledVector(d2, fingerLength)
+            .addScaledVector(pose.up, -W * 0.05),
+          W * 0.034
+        );
+        tip(
+          v5
+            .copy(c3)
+            .addScaledVector(d1, -W * 0.03)
+            .addScaledVector(pose.up, W * 0.03),
+          v6
+            .copy(c3)
+            .addScaledVector(d2, fingerLength * 0.95)
+            .addScaledVector(pose.up, W * (-0.005 + open * 0.12)),
+          W * 0.03
+        );
       }
 
       // Eyes on short stalks either side of the notch, twitching now and then.
       for (const side of [-1, 1]) {
         const twitch = Math.sin(crab.phase * 9 + side) * 0.008 * W;
-        const base = local(pose, side * 0.07 * W, 0.08 * W, 0.28 * W, v1).clone();
+        const base = local(pose, side * 0.07 * W, 0.08 * W, 0.28 * W, arm0);
         const top = local(pose, side * (0.1 * W + twitch), 0.15 * W, 0.31 * W, v2);
         bone(base, top, W * 0.018, 1, false);
         parts.eyes.setMatrixAt(e++, m.compose(top, q0, s3.setScalar(W * 0.02)));
@@ -310,6 +372,11 @@ const v3 = new THREE.Vector3();
 const v4 = new THREE.Vector3();
 const v5 = new THREE.Vector3();
 const v6 = new THREE.Vector3();
+// The points along a claw's arm and an eye's stalk, each its own, so a frame of crabs makes no garbage.
+const arm0 = new THREE.Vector3();
+const arm1 = new THREE.Vector3();
+const arm2 = new THREE.Vector3();
+const arm3 = new THREE.Vector3();
 const d1 = new THREE.Vector3();
 const d2 = new THREE.Vector3();
 
@@ -524,7 +591,10 @@ function keepApart(crabs: Crab[]) {
       const d = Math.hypot(dx, dz) || 1e-6;
       const room = (a.width + b.width) * 1.05;
       if (d >= room * 1.4) continue;
-      for (const [crab, sign] of [[a, 1], [b, -1]] as const) {
+      for (const [crab, sign] of [
+        [a, 1],
+        [b, -1]
+      ] as const) {
         // Heading for the other: its way is along its side axis, by dir.
         const vx = Math.cos(crab.heading) * crab.dir;
         const vz = -Math.sin(crab.heading) * crab.dir;

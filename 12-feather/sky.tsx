@@ -3,11 +3,42 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three/webgpu";
-import { Break, Fn, If, Loop, abs, and, clamp, dot, exp, float, fract, max, min, mix, normalize, pow, screenCoordinate, screenUV, select, smoothstep, texture, texture3D, uniform, uv, vec2, vec3, vec4 } from "three/tsl";
+import {
+  Break,
+  Fn,
+  If,
+  Loop,
+  abs,
+  and,
+  clamp,
+  dot,
+  exp,
+  float,
+  fract,
+  max,
+  min,
+  mix,
+  normalize,
+  pow,
+  screenCoordinate,
+  screenUV,
+  select,
+  smoothstep,
+  texture,
+  texture3D,
+  uniform,
+  uv,
+  vec2,
+  vec3,
+  vec4
+} from "three/tsl";
 import { useQuality } from "../shared/engine/quality";
 import { pace } from "./flow";
 
 /* eslint-disable @typescript-eslint/no-explicit-any -- TSL's node types do not model every operator. */
+
+// The quality tiers in order, to tell a step up from a step down.
+const RANK = { low: 0, medium: 1, high: 2 } as const;
 
 // The sky the bird flies through: clouds raymarched through a slab of air, from a block of baked noise, lit by the sun.
 // Each step along a ray finds how dense the cloud is there, how much sunlight reaches it through the cloud between it
@@ -56,7 +87,7 @@ export const WEATHER: Record<string, Weather> = {
     softBottom: 0.04,
     softTop: 0.4,
     speed: 30,
-    haze: 5000,
+    haze: 5000
   },
   // A low sun ahead of the bird, burning through broken cloud.
   sunset: {
@@ -122,6 +153,7 @@ export const WEATHER: Record<string, Weather> = {
     haze: 5000
   }
 };
+const EASED = ["sunPower", "bottom", "top", "coverage", "density", "detail", "softBottom", "softTop", "haze"] as const;
 export const SKIES = Object.entries(WEATHER).map(([value, w]) => ({ value, label: w.label }));
 
 // The noise, baked once: red is Perlin–Worley, rounded billows for the cloud's shape; green is finer Worley, to eat
@@ -221,7 +253,12 @@ export function CloudSky({ weather }: { weather: string }) {
   const camera = useThree((state) => state.camera);
   const gl = useThree((state) => state.gl) as unknown as THREE.WebGPURenderer;
   const { tier } = useQuality();
-  const steps = tier === "low" ? 36 : tier === "medium" ? 60 : 84;
+  // Steps by the highest tier seen this visit: a tier picked higher by hand rebuilds the march as before, but Auto
+  // stepping down never does, which recompiled the whole march mid-visit, a visible stall.
+  const highest = useRef(tier);
+  if (RANK[tier] > RANK[highest.current]) highest.current = tier;
+  const used = highest.current;
+  const steps = used === "low" ? 36 : used === "medium" ? 60 : 84;
   const mesh = useRef<THREE.Mesh>(null);
   const u = useMemo(() => {
     const w = WEATHER[weather] ?? WEATHER.cloud;
@@ -303,12 +340,19 @@ export function CloudSky({ weather }: { weather: string }) {
       const span = max(leave.sub(enter), 0) as any;
       // Interleaved gradient noise, moved on by the golden ratio each frame: each pixel starts its steps somewhere new
       // every frame, and the history averages them.
-      const jitter = fract(fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715))).mul(52.9829189).add(view.frame.mul(0.618034))) as any;
+      const jitter = fract(
+        fract(dot(screenCoordinate.xy, vec2(0.06711056, 0.00583715)))
+          .mul(52.9829189)
+          .add(view.frame.mul(0.618034))
+      ) as any;
       const light = vec3(0).toVar();
       const through = float(1).toVar();
       // Henyey–Greenstein, a strong forward lobe and a soft back one: clouds blaze round the sun and glow away from it.
       const cosine = dot(d, u.sun) as any;
-      const hg = (g: number) => float(1 - g * g).div(pow(float(1 + g * g).sub(cosine.mul(2 * g)), 1.5)).mul(1 / (4 * Math.PI));
+      const hg = (g: number) =>
+        float(1 - g * g)
+          .div(pow(float(1 + g * g).sub(cosine.mul(2 * g)), 1.5))
+          .mul(1 / (4 * Math.PI));
       const phase = mix(hg(-0.2), hg(0.75), 0.6).mul(4 * Math.PI) as any;
 
       If(span.greaterThan(0), () => {
@@ -329,7 +373,10 @@ export function CloudSky({ weather }: { weather: string }) {
             const eroded = shape.sub(float(1).sub(fine).mul(u.detail).mul(float(1).sub(shape).mul(0.7).add(0.3)));
             const dense = smoothstep(0.0, 0.18, eroded).mul(u.density) as any;
             // Sunlight reaching this point through the cloud on the way: two taps toward the sun.
-            const toward = shapeAt(p.add(u.sun.mul(24))).mul(24).add(shapeAt(p.add(u.sun.mul(90))).mul(66)).mul(u.density) as any;
+            const toward = shapeAt(p.add(u.sun.mul(24)))
+              .mul(24)
+              .add(shapeAt(p.add(u.sun.mul(90))).mul(66))
+              .mul(u.density) as any;
             const sunlit = exp(toward.mul(-1.1)).add(exp(toward.mul(-0.25)).mul(0.25)) as any;
             const powder = float(1).sub(exp(dense.mul(-90)).mul(0.5));
             const h = clamp(p.y.sub(u.bottom).div(u.top.sub(u.bottom)), 0, 1);
@@ -368,19 +415,34 @@ export function CloudSky({ weather }: { weather: string }) {
   );
   useEffect(() => () => pass.targets.forEach((t) => t.dispose()), [pass]);
 
+  // The weather's colours and vectors, made once for each weather rather than every frame.
+  const goal = useMemo(() => {
+    const w = WEATHER[weather] ?? WEATHER.cloud;
+    return {
+      w,
+      zenith: new THREE.Color(w.zenith),
+      horizon: new THREE.Color(w.horizon),
+      below: new THREE.Color(w.below),
+      sunColour: new THREE.Color(w.sunColour),
+      ambient: new THREE.Color(w.ambient),
+      sun: new THREE.Vector3(...w.sun).normalize(),
+      scale: new THREE.Vector3(1 / w.size[0], 1 / w.size[1], 1 / w.size[2])
+    };
+  }, [weather]);
+
   useFrame((_, rawDelta) => {
     const delta = Math.min(rawDelta, 1 / 20);
     mesh.current?.position.copy(camera.position);
-    const w = WEATHER[weather] ?? WEATHER.cloud;
+    const w = goal.w;
     const k = Math.min(1, delta * 1.6);
-    u.zenith.value.lerp(new THREE.Color(w.zenith), k);
-    u.horizon.value.lerp(new THREE.Color(w.horizon), k);
-    u.below.value.lerp(new THREE.Color(w.below), k);
-    u.sunColour.value.lerp(new THREE.Color(w.sunColour), k);
-    u.ambient.value.lerp(new THREE.Color(w.ambient), k);
-    u.sun.value.lerp(new THREE.Vector3(...w.sun).normalize(), k).normalize();
-    u.scale.value.lerp(new THREE.Vector3(1 / w.size[0], 1 / w.size[1], 1 / w.size[2]), k);
-    for (const key of ["sunPower", "bottom", "top", "coverage", "density", "detail", "softBottom", "softTop", "haze"] as const) u[key].value += (w[key] - u[key].value) * k;
+    u.zenith.value.lerp(goal.zenith, k);
+    u.horizon.value.lerp(goal.horizon, k);
+    u.below.value.lerp(goal.below, k);
+    u.sunColour.value.lerp(goal.sunColour, k);
+    u.ambient.value.lerp(goal.ambient, k);
+    u.sun.value.lerp(goal.sun, k).normalize();
+    u.scale.value.lerp(goal.scale, k);
+    for (const key of EASED) u[key].value += (w[key] - u[key].value) * k;
     u.speed.current += (w.speed - u.speed.current) * k;
     // Render this frame's clouds over the last, into the other buffer, and show it.
     gl.getDrawingBufferSize(pass.size);

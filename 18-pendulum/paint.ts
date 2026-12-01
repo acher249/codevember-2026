@@ -155,11 +155,17 @@ export function createPaint(N: number, SIZE = CANVAS) {
     wet.element(instanceIndex).assign(nextWet.element(instanceIndex));
   })().compute(CELLS);
 
-  // Paint the frame's landings (this.landings filled by the scene), then let it flow.
+  // Paint the frame's landings (this.landings filled by the scene), then let it flow. Each list of passes is made once
+  // and kept, so a frame allocates nothing.
+  const lists: THREE.ComputeNode[][] = [];
   const step = (renderer: THREE.WebGPURenderer, flows: number) => {
-    const passes: THREE.ComputeNode[] = [];
-    if (u.count.value > 0) passes.push(land);
-    for (let k = 0; k < flows; k++) passes.push(flow, settle, copy);
+    const key = flows * 2 + (u.count.value > 0 ? 1 : 0);
+    let passes = lists[key];
+    if (!passes) {
+      passes = lists[key] = [];
+      if (u.count.value > 0) passes.push(land);
+      for (let k = 0; k < flows; k++) passes.push(flow, settle, copy);
+    }
     renderer.compute(passes as any);
   };
 

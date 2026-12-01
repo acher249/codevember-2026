@@ -1,14 +1,40 @@
 "use client";
 
+import { useFrame, useThree } from "@react-three/fiber";
 import { useMemo } from "react";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { mergeGeometries, mergeVertices } from "three/addons/utils/BufferGeometryUtils.js";
-import { abs, attribute, cameraPosition, color, cos, float, max, mix, mx_noise_float, normalMap, normalize, positionGeometry, positionWorld, sin, smoothstep, sqrt, texture, transformNormalToView, uniform, uv, varying, vec2, vec3 } from "three/tsl";
+import {
+  abs,
+  attribute,
+  cameraPosition,
+  color,
+  cos,
+  float,
+  max,
+  mix,
+  mx_noise_float,
+  normalMap,
+  normalize,
+  positionGeometry,
+  positionWorld,
+  sin,
+  smoothstep,
+  sqrt,
+  texture,
+  transformNormalToView,
+  uniform,
+  uv,
+  varying,
+  vec2,
+  vec3
+} from "three/tsl";
 import * as THREE from "three/webgpu";
 import { useDispose } from "../shared/engine/dispose";
 import { lehmer } from "../shared/engine/random";
 import { fetchRetried, loadRetried, suspendRetried } from "../shared/engine/retry";
 import { floorAt, inClearing, type Plant } from "./kelp";
+import { CULL, look, seen, sendFirst } from "./cull";
 import { underSea } from "./shade";
 import { SWELL, sea, swayAt } from "./water";
 
@@ -81,10 +107,10 @@ async function loadRock(name: string, size: string) {
 
 async function loadFloor(fine: boolean) {
   const size = fine ? "2k" : "1k";
-  const [coastDiffuse, coastNormal, coastHeight, sandDiffuse, sandNormal, rockDiffuse, rockNormal, ...rocks] = await Promise.all([
+  // The coast scan's height map is not loaded: nothing reads it (the floor's relief is its own).
+  const [coastDiffuse, coastNormal, sandDiffuse, sandNormal, rockDiffuse, rockNormal, ...rocks] = await Promise.all([
     loadTexture(`${ROOT}/coast_sand_rocks_02_diff_2k.jpg`, true),
     loadTexture(`${ROOT}/coast_sand_rocks_02_nor_gl_2k.jpg`, false),
-    loadTexture(`${ROOT}/coast_sand_rocks_02_disp_2k.jpg`, false),
     loadTexture(`${ROOT}/sand_diff_${size}.jpg`, true),
     loadTexture(`${ROOT}/sand_nor_${size}.jpg`, false),
     loadTexture(`${ROOT}/low_tide_rocks_diff_2k.jpg`, true),
@@ -94,7 +120,7 @@ async function loadFloor(fine: boolean) {
     loadRock("rock_07", size),
     loadRock("namaqualand_boulder_03", size)
   ]);
-  return { coastDiffuse, coastNormal, coastHeight, sandDiffuse, sandNormal, rockDiffuse, rockNormal, rocks: rocks.flat() };
+  return { coastDiffuse, coastNormal, sandDiffuse, sandNormal, rockDiffuse, rockNormal, rocks: rocks.flat() };
 }
 
 export type FloorAssets = Awaited<ReturnType<typeof loadFloor>>;
@@ -246,7 +272,10 @@ export function Sand({ assets, tint, fine }: { assets: FloorAssets; tint: string
       const bed = mx_noise_float(vec3(p.x.mul(1.3), 0.7, p.z.mul(1.3))).mul(0.025) as any;
       // Bedrock breaks through in patches, lumpy and raised.
       const rock = reef(p) as any;
-      const lumps = mx_noise_float(vec3(p.x.mul(0.9), 3.3, p.z.mul(0.9))).abs().mul(0.16).add(mx_noise_float(vec3(p.x.mul(2.7), 1.1, p.z.mul(2.7))).mul(0.03)) as any;
+      const lumps = mx_noise_float(vec3(p.x.mul(0.9), 3.3, p.z.mul(0.9)))
+        .abs()
+        .mul(0.16)
+        .add(mx_noise_float(vec3(p.x.mul(2.7), 1.1, p.z.mul(2.7))).mul(0.03)) as any;
       return mix(mix(rippleAt(p).h, bed, stones), lumps, rock);
     };
     const base = positionGeometry as any;
@@ -285,7 +314,9 @@ export function Sand({ assets, tint, fine }: { assets: FloorAssets; tint: string
       return vec3(n.x.mul(strength), n.z, n.y.mul(strength)) as any;
     };
     const fineN = flat(assets.sandNormal, fineUv, 0.9) as any;
-    const bump = mix(mix(flat(assets.sandNormal, sandUv, 1), flat(assets.coastNormal, coastUv, 1.4), stones), flat(assets.rockNormal, rockUv, 1.6), rock).add(vec3(fineN.x, 0, fineN.z).mul(close.mul(0.7))) as any;
+    const bump = mix(mix(flat(assets.sandNormal, sandUv, 1), flat(assets.coastNormal, coastUv, 1.4), stones), flat(assets.rockNormal, rockUv, 1.6), rock).add(
+      vec3(fineN.x, 0, fineN.z).mul(close.mul(0.7))
+    ) as any;
     const swell = vec3(SWELL.x, 0, SWELL.y) as any;
     const rippleN = normalize(bump.sub(swell.mul(r1.dh.mul(stones.oneMinus()).mul(rock.oneMinus())))) as any;
     material.normalNode = transformNormalToView(rippleN) as any;
@@ -306,38 +337,41 @@ export function Rocks({ assets, stones, crust }: { assets: FloorAssets; stones: 
   tints[1].value.set(crust[1]);
   const meshes = useMemo(
     () =>
-      assets.rocks.slice(0, ROCK_KINDS).map((rock, kind) => {
-        const mine = stones.filter((st) => st.kind === kind);
-        const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.9 });
-        const scan = texture(rock.diffuse, uv()).rgb as any;
-        const P = positionWorld as any;
-        const N = normalize(attribute("normal", "vec3")) as any;
-        const top = smoothstep(0.2, 0.75, N.y) as any;
-        // Where the crust grows, and which kind, change over tens of centimetres: worked out at the scan's points.
-        const patch = varying(smoothstep(-0.15, 0.25, mx_noise_float(P.mul(1.7)))) as any;
-        const which = varying(smoothstep(-0.2, 0.2, mx_noise_float(P.mul(0.6).add(9)))) as any;
-        const growth = mix(tints[0], tints[1], which) as any;
-        const fuzz = scan.g.mul(0.6).add(0.75) as any;
-        const tone = mix(scan.mul(0.9), scan.mul(growth).mul(fuzz).mul(2.2), top.mul(patch).mul(0.7)) as any;
-        material.colorNode = tone;
-        material.normalNode = normalMap(texture(rock.normal, uv())) as any;
-        underSea(material, tone);
-        // The big stones near the middle in full; small ones, and any far off, in the lighter cut.
-        const near = (st: Stone) => st.size > 0.55 && Math.hypot(st.x - 0.5, st.z - 3) < 9;
-        return [true, false].map((full) => {
-          const these = mine.filter((st) => near(st) === full);
-          const mesh = new THREE.InstancedMesh(full ? rock.geometry : rock.light, material, Math.max(1, these.length));
-          const m = new THREE.Matrix4();
-          const q = new THREE.Quaternion();
-          these.forEach((st, i) => {
-            q.setFromEuler(new THREE.Euler(0, st.turn, 0));
-            m.compose(new THREE.Vector3(st.x, st.y - st.size * 0.18, st.z), q, new THREE.Vector3(st.size * 1.3, st.size, st.size * 1.2));
-            mesh.setMatrixAt(i, m);
+      assets.rocks
+        .slice(0, ROCK_KINDS)
+        .map((rock, kind) => {
+          const mine = stones.filter((st) => st.kind === kind);
+          const material = new THREE.MeshStandardNodeMaterial({ roughness: 0.9 });
+          const scan = texture(rock.diffuse, uv()).rgb as any;
+          const P = positionWorld as any;
+          const N = normalize(attribute("normal", "vec3")) as any;
+          const top = smoothstep(0.2, 0.75, N.y) as any;
+          // Where the crust grows, and which kind, change over tens of centimetres: worked out at the scan's points.
+          const patch = varying(smoothstep(-0.15, 0.25, mx_noise_float(P.mul(1.7)))) as any;
+          const which = varying(smoothstep(-0.2, 0.2, mx_noise_float(P.mul(0.6).add(9)))) as any;
+          const growth = mix(tints[0], tints[1], which) as any;
+          const fuzz = scan.g.mul(0.6).add(0.75) as any;
+          const tone = mix(scan.mul(0.9), scan.mul(growth).mul(fuzz).mul(2.2), top.mul(patch).mul(0.7)) as any;
+          material.colorNode = tone;
+          material.normalNode = normalMap(texture(rock.normal, uv())) as any;
+          underSea(material, tone);
+          // The big stones near the middle in full; small ones, and any far off, in the lighter cut.
+          const near = (st: Stone) => st.size > 0.55 && Math.hypot(st.x - 0.5, st.z - 3) < 9;
+          return [true, false].map((full) => {
+            const these = mine.filter((st) => near(st) === full);
+            const mesh = new THREE.InstancedMesh(full ? rock.geometry : rock.light, material, Math.max(1, these.length));
+            const m = new THREE.Matrix4();
+            const q = new THREE.Quaternion();
+            these.forEach((st, i) => {
+              q.setFromEuler(new THREE.Euler(0, st.turn, 0));
+              m.compose(new THREE.Vector3(st.x, st.y - st.size * 0.18, st.z), q, new THREE.Vector3(st.size * 1.3, st.size, st.size * 1.2));
+              mesh.setMatrixAt(i, m);
+            });
+            mesh.count = these.length;
+            return mesh;
           });
-          mesh.count = these.length;
-          return mesh;
-        });
-      }).flat(),
+        })
+        .flat(),
     [assets, stones, tints]
   );
   useDispose(...new Set(meshes.map((m) => m.material as THREE.Material)));
@@ -380,7 +414,12 @@ export function Pebbles({ assets, count, plants, tint }: { assets: FloorAssets; 
     const P = positionWorld as any;
     const N = normalize(attribute("normal", "vec3")) as any;
     const w = abs(N).pow(4) as any;
-    const tri = (tex: THREE.Texture, k: number) => texture(tex, P.yz.mul(k)).mul(w.x).add(texture(tex, P.xz.mul(k)).mul(w.y)).add(texture(tex, P.xy.mul(k)).mul(w.z)).div(w.x.add(w.y).add(w.z)) as any;
+    const tri = (tex: THREE.Texture, k: number) =>
+      texture(tex, P.yz.mul(k))
+        .mul(w.x)
+        .add(texture(tex, P.xz.mul(k)).mul(w.y))
+        .add(texture(tex, P.xy.mul(k)).mul(w.z))
+        .div(w.x.add(w.y).add(w.z)) as any;
     const stone = new THREE.MeshStandardNodeMaterial({ roughness: 0.85 });
     const stoneTone = tri(assets.rockDiffuse, 1.4).rgb.mul(1.15) as any;
     stone.colorNode = stoneTone;
@@ -388,7 +427,11 @@ export function Pebbles({ assets, count, plants, tint }: { assets: FloorAssets; 
     // Grit takes the sand's own scan and tint, each stone a little lighter or darker, warmer or greyer.
     const grit = new THREE.MeshStandardNodeMaterial({ roughness: 0.9 });
     const shade = varying(mx_noise_float(P.mul(9)).mul(0.22).add(1)) as any;
-    const gritTone = tri(assets.sandDiffuse, 3).rgb.mul(sandTint).mul(1.3).mul(shade).mul(mix(vec3(1, 1, 1), vec3(1.06, 0.98, 0.9), varying(mx_noise_float(P.mul(4).add(7)).mul(0.5).add(0.5)))) as any;
+    const gritTone = tri(assets.sandDiffuse, 3)
+      .rgb.mul(sandTint)
+      .mul(1.3)
+      .mul(shade)
+      .mul(mix(vec3(1, 1, 1), vec3(1.06, 0.98, 0.9), varying(mx_noise_float(P.mul(4).add(7)).mul(0.5).add(0.5)))) as any;
     grit.colorNode = gritTone;
     underSea(grit, gritTone);
     const m = new THREE.Matrix4();
@@ -409,21 +452,29 @@ export function Pebbles({ assets, count, plants, tint }: { assets: FloorAssets; 
       return [near, far];
     };
     const sets = [
-      { material: stone, detail: 0, lists: scatter(2909, count, [0.025, 0.155], (random) => {
-        const a = random() * Math.PI * 2;
-        const r = 0.6 + Math.pow(random(), 0.7) * 16;
-        return [Math.cos(a) * r + 0.5, Math.sin(a) * r + 3];
-      }) },
-      { material: grit, detail: 1, lists: scatter(2917, Math.round(count * 2.2), [0.006, 0.045], (random) => {
-        // Most of it packed in front of the start, the rest spread thinly.
-        const a = random() * Math.PI * 2;
-        if (random() < 0.7) {
-          const r = Math.sqrt(random()) * 4.5;
-          return [LOOK_AT[0] + Math.cos(a) * r, LOOK_AT[1] + Math.sin(a) * r];
-        }
-        const r = Math.pow(random(), 0.7) * 14;
-        return [Math.cos(a) * r + 0.5, Math.sin(a) * r + 2];
-      }) }
+      {
+        material: stone,
+        detail: 0,
+        lists: scatter(2909, count, [0.025, 0.155], (random) => {
+          const a = random() * Math.PI * 2;
+          const r = 0.6 + Math.pow(random(), 0.7) * 16;
+          return [Math.cos(a) * r + 0.5, Math.sin(a) * r + 3];
+        })
+      },
+      {
+        material: grit,
+        detail: 1,
+        lists: scatter(2917, Math.round(count * 2.2), [0.006, 0.045], (random) => {
+          // Most of it packed in front of the start, the rest spread thinly.
+          const a = random() * Math.PI * 2;
+          if (random() < 0.7) {
+            const r = Math.sqrt(random()) * 4.5;
+            return [LOOK_AT[0] + Math.cos(a) * r, LOOK_AT[1] + Math.sin(a) * r];
+          }
+          const r = Math.pow(random(), 0.7) * 14;
+          return [Math.cos(a) * r + 0.5, Math.sin(a) * r + 2];
+        })
+      }
     ];
     const meshes = sets.flatMap(({ material, detail, lists }) =>
       lists.map((list, i) => {
@@ -494,7 +545,8 @@ function skirts(placed: Placed[], seed: number, each: number, sizes: [number, nu
   );
 }
 
-function grower(shape: THREE.BufferGeometry, placed: Placed[], palette: string[], options: { bend: number; height: number; rough?: number; tone?: (base: any, local: any) => any; glow?: number }) {
+type GrowOptions = { bend: number; height: number; rough?: number; tone?: (base: any, local: any) => any; glow?: number };
+function grow(shape: THREE.BufferGeometry, placed: Placed[], palette: string[], options: GrowOptions) {
   // Nothing that sways grows on the crabs' clearing.
   if (options.bend > 0) placed = placed.filter((p) => !inClearing(p.x, p.z));
   const geometry = new THREE.InstancedBufferGeometry();
@@ -506,9 +558,16 @@ function grower(shape: THREE.BufferGeometry, placed: Placed[], palette: string[]
     at.set([p.x, p.y, p.z, p.size], i * 4);
     turn.set([p.turn, p.hue, Math.random() * 100, 0], i * 4);
   });
-  geometry.setAttribute("aAt", new THREE.InstancedBufferAttribute(at, 4));
-  geometry.setAttribute("aTurn", new THREE.InstancedBufferAttribute(turn, 4));
+  // The instances drawn are those in view, packed to the front each frame (cullGrown); the full lists are kept here.
+  const atAttribute = new THREE.InstancedBufferAttribute(at.slice(), 4);
+  const turnAttribute = new THREE.InstancedBufferAttribute(turn.slice(), 4);
+  geometry.setAttribute("aAt", atAttribute);
+  geometry.setAttribute("aTurn", turnAttribute);
   geometry.instanceCount = placed.length;
+  // How far any point of one reaches from its foot, per metre of its size, before the water bends it: its height and its
+  // reach across each at most the shape's own, and bending over only lowers a point, so √2 of that holds.
+  shape.computeBoundingSphere();
+  const reach = (shape.boundingSphere!.center.length() + shape.boundingSphere!.radius) * Math.SQRT2;
   const material = new THREE.MeshStandardNodeMaterial({ roughness: options.rough ?? 0.7, side: THREE.DoubleSide });
   const A = attribute("aAt", "vec4") as any;
   const R = attribute("aTurn", "vec4") as any;
@@ -539,7 +598,49 @@ function grower(shape: THREE.BufferGeometry, placed: Placed[], palette: string[]
   underSea(material, tone, { normal, through: tone.mul(0.25), extra: options.glow ? tone.mul(options.glow) : undefined });
   const mesh = new THREE.Mesh(geometry, material);
   mesh.frustumCulled = false;
-  return mesh;
+  // The water carries a point aside by up to 1.15 times its bend (with the flutter) per metre it sways.
+  return { mesh, geometry, at, turn, atAttribute, turnAttribute, count: placed.length, order: new Int32Array(placed.length).fill(-1), shown: placed.length, reach, carry: options.bend * 1.15 };
+}
+type Grown = ReturnType<typeof grow>;
+
+// How far the water sways a point at most just now: swayAt in water.ts, its swell, its eddy and the current's lean, each
+// at its largest.
+const sway = () => sea.swell.value + 0.047 + 2.2 * Math.hypot(sea.drift.value.x, sea.drift.value.y);
+
+// Packs the instances that may show to the front of the buffers and draws only those; what lies wholly out of view costs
+// nothing. Only what changed is copied and sent. At least one is always drawn, so the pipeline stays built.
+function cullGrown(g: Grown, carried: number) {
+  const src = g.at;
+  const turn = g.turn;
+  const dst = g.atAttribute.array as Float32Array;
+  const dstTurn = g.turnAttribute.array as Float32Array;
+  const k = g.reach + g.carry * carried;
+  let n = 0;
+  let first = -1;
+  for (let i = 0; i < g.count; i++) {
+    const o = i * 4;
+    if (!seen(src[o], src[o + 1], src[o + 2], src[o + 3] * k)) continue;
+    if (g.order[n] !== i) {
+      if (first < 0) first = n;
+      g.order[n] = i;
+    }
+    n++;
+  }
+  if (first < 0 && n === g.shown) return;
+  if (first >= 0) {
+    for (let j = first; j < n; j++) {
+      const o = g.order[j] * 4;
+      const d = j * 4;
+      for (let c = 0; c < 4; c++) {
+        dst[d + c] = src[o + c];
+        dstTurn[d + c] = turn[o + c];
+      }
+    }
+    sendFirst(g.atAttribute, n);
+    sendFirst(g.turnAttribute, n);
+  }
+  g.shown = n;
+  g.geometry.instanceCount = Math.max(1, n);
 }
 
 // Spots for growers: round the outcrops and over the sand, never under a kelp or in the eye's way.
@@ -672,20 +773,44 @@ function anemoneShape() {
     const a = random() * Math.PI * 2;
     const r = 0.06 + random() * 0.17;
     const out = new THREE.Vector3(Math.cos(a), 1.6 + random(), Math.sin(a)).normalize();
-    const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(Math.cos(a) * r, 0.34, Math.sin(a) * r), new THREE.Vector3(Math.cos(a) * r, 0.34, Math.sin(a) * r).addScaledVector(out, 0.3), new THREE.Vector3(Math.cos(a) * (r + 0.25), 0.75 + random() * 0.2, Math.sin(a) * (r + 0.25)));
+    const curve = new THREE.QuadraticBezierCurve3(
+      new THREE.Vector3(Math.cos(a) * r, 0.34, Math.sin(a) * r),
+      new THREE.Vector3(Math.cos(a) * r, 0.34, Math.sin(a) * r).addScaledVector(out, 0.3),
+      new THREE.Vector3(Math.cos(a) * (r + 0.25), 0.75 + random() * 0.2, Math.sin(a) * (r + 0.25))
+    );
     parts.push(new THREE.TubeGeometry(curve, 5, 0.018, 4, false).toNonIndexed());
   }
   return merge(parts);
 }
 
+// The same shape with each corner shared by the faces that meet there: built apart, a tuft's every corner is worked out
+// two or three times over. Corners are joined only where position and normal both match (to a billionth), so creases
+// keep their separate normals and it draws exactly the same triangles, lit the same, for well under half the vertex work.
+function weld(shape: THREE.BufferGeometry) {
+  const bare = new THREE.BufferGeometry();
+  bare.setAttribute("position", shape.getAttribute("position"));
+  bare.setAttribute("normal", shape.getAttribute("normal"));
+  if (shape.getIndex()) bare.setIndex(shape.getIndex());
+  return mergeVertices(bare, 1e-9);
+}
+
 export function Growth({ stones, plants, fine }: { stones: Stone[]; plants: Plant[]; fine: number }) {
-  const meshes = useMemo(() => {
+  const camera = useThree((state) => state.camera);
+  const grown = useMemo(() => {
+    // Every shape welded: close to a million triangles of weed on Low, twice that on High, were the floor's largest
+    // vertex cost.
+    const grower = (shape: THREE.BufferGeometry, placed: Placed[], palette: string[], options: GrowOptions) => grow(weld(shape), placed, palette, options);
     const n = (count: number) => Math.max(4, Math.round(count * fine));
     const surf = spots(15, n(950), stones, plants, 14, [0.6, 1.2], 0.15);
     const turf = spots(17, n(900), stones, plants, 12, [0.14, 0.3], 0.4);
     return [
       grower(urchinShape(), spots(11, n(90), stones, plants, 9, [0.07, 0.12], 0.8), ["#3b1a4a", "#5b1f5c", "#24162e"], { bend: 0, height: 1, rough: 0.5 }),
-      grower(starShape(), spots(12, n(30), stones, plants, 10, [0.14, 0.24], 0.6), ["#d45a1c", "#7a2a6a", "#c8402a", "#e09a3a"], { bend: 0, height: 1, rough: 0.8, tone: (base, local) => base.mul(mx_noise_float(local.mul(40)).mul(0.35).add(0.85)) }),
+      grower(starShape(), spots(12, n(30), stones, plants, 10, [0.14, 0.24], 0.6), ["#d45a1c", "#7a2a6a", "#c8402a", "#e09a3a"], {
+        bend: 0,
+        height: 1,
+        rough: 0.8,
+        tone: (base, local) => base.mul(mx_noise_float(local.mul(40)).mul(0.35).add(0.85))
+      }),
       grower(tuftShape(14, 41, 0.035), spots(13, n(1000), stones, plants, 13, [0.25, 0.55], 0.5), ["#7a2a24", "#a2462a", "#5a6a26", "#3f5a22"], { bend: 0.5, height: 1 }),
       // Surfgrass: long bright ribbons scattered over the sand, and gathered into thick meadows, streaming with the water.
       grower(tuftShape(8, 47, 0.012), clumped(surf, 21, 0.14), ["#3a6a2a", "#4a742e", "#567e34"], { bend: 0.9, height: 1 }),
@@ -698,10 +823,21 @@ export function Growth({ stones, plants, fine }: { stones: Stone[]; plants: Plan
       grower(tuftShape(6, 73, 0.009), aroundHoldfasts(plants.slice(0, 4), 24), ["#4e6a2a", "#5a7430", "#6a6a2c", "#7a3a24"], { bend: 0.6, height: 1 }),
       // Short fine turf among the stones.
       grower(tuftShape(10, 59, 0.014), clumped(turf, 23, 0.09), ["#4a6426", "#5e6e2c", "#3e5a26"], { bend: 0.6, height: 1 }),
-      grower(anemoneShape(), spots(14, n(34), stones, plants, 8, [0.14, 0.24], 0.85), ["#4fa86a", "#d06a8a", "#e8c070"], { bend: 0.3, height: 0.9, tone: (base, local) => mix(base.mul(0.6), base.mul(1.3), smoothstep(0.3, 0.9, local.y)) })
+      grower(anemoneShape(), spots(14, n(34), stones, plants, 8, [0.14, 0.24], 0.85), ["#4fa86a", "#d06a8a", "#e8c070"], {
+        bend: 0.3,
+        height: 0.9,
+        tone: (base, local) => mix(base.mul(0.6), base.mul(1.3), smoothstep(0.3, 0.9, local.y))
+      })
     ];
   }, [stones, plants, fine]);
+  const meshes = grown.map((g) => g.mesh);
   useDispose(...meshes.flatMap((m) => [m.geometry, m.material as THREE.Material]));
+  // Weed wholly out of view is not drawn: much of it, and most on a phone held upright.
+  useFrame(() => {
+    look(camera);
+    const carried = sway();
+    for (const g of grown) cullGrown(g, carried);
+  }, CULL);
   return (
     <>
       {meshes.map((m, i) => (
@@ -710,4 +846,3 @@ export function Growth({ stones, plants, fine }: { stones: Stone[]; plants: Plan
     </>
   );
 }
-

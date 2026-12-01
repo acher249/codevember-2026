@@ -4,7 +4,7 @@ import { useFrame, useThree } from "@react-three/fiber";
 import { useMemo } from "react";
 import * as THREE from "three/webgpu";
 import { useDispose } from "../shared/engine/dispose";
-import { Fn, attribute, color, cos, dot, length, max, normalize, positionGeometry, positionWorld, pow, uniform, varying, vec3, vec4 } from "three/tsl";
+import { Fn, attribute, cos, dot, length, max, normalize, positionGeometry, positionWorld, pow, uniform, varying, vec3, vec4 } from "three/tsl";
 import { sky } from "./backdrop";
 import type { Look } from "./versions";
 import type { Web } from "./web";
@@ -27,7 +27,8 @@ export function Silk({ web, look, active }: { web: Web; look: Look; active: bool
     const eye = uniform(new THREE.Vector3());
     const facing = uniform(new THREE.Vector3(0, 0, -1));
     const width = uniform(look.width);
-    const silkColour = color(look.silk);
+    // A uniform holding the same value a constant would, so every weather's silk is the same shader, compiled once.
+    const silkColour = uniform(new THREE.Color(look.silk));
     const glint = uniform(look.glint);
 
     const material = new THREE.MeshBasicNodeMaterial({
@@ -131,7 +132,10 @@ export function Silk({ web, look, active }: { web: Web; look: Look; active: bool
     const p = web.position;
     const f = from.array as Float32Array;
     const t = to.array as Float32Array;
-    web.segments.forEach((s, i) => {
+    // A plain loop: no closure made each frame.
+    const segments = web.segments;
+    for (let i = 0; i < segments.length; i++) {
+      const s = segments[i];
       const o = i * 3;
       const k = i * 4;
       // A broken thread is gone: both its ends drawn at one.
@@ -142,7 +146,7 @@ export function Silk({ web, look, active }: { web: Web; look: Look; active: bool
       t[o] = p[end * 3];
       t[o + 1] = p[end * 3 + 1];
       t[o + 2] = p[end * 3 + 2];
-    });
+    }
     from.needsUpdate = true;
     to.needsUpdate = true;
   });

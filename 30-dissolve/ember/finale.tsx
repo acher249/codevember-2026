@@ -10,7 +10,7 @@ import { finaleHook } from "../../shared/hub/spaces/calendar";
 import { finaleActions } from "../../shared/hub/hub/state";
 import { useDispose } from "../../shared/engine/dispose";
 import { lightHub } from "../../shared/hub/budget";
-import { textPoints, textTexture } from "../calendar/build";
+import { textTexture } from "../calendar/build";
 import { buildField, LATE, MARGIN, type Field } from "./field";
 import { buildAir } from "./air";
 import { buildSmoke, buildSparks } from "./fire";
@@ -29,29 +29,86 @@ const FACE = { w: 0.97, h: 1.22 };
 // Running the fire back, this many times as fast as it went.
 const BACK = 3.5;
 
-const LINES = [
-  { text: "Thanks for following along", size: 0.22, weight: 800 },
-  { text: "30 days, 30 worlds. See you next November.", size: 0.075, weight: 600, family: "body" as const }
-];
-// The thanks, in the month's units, standing where the month was.
-const THANKS = { w: 8.6, h: 2.15, z: -0.05 };
-// Once everything has burned, a fuse runs along each line from the left, this far across the plane a second, the second
-// line this long after the first.
+// The thanks, in two layouts: across, on a wide screen; on a tall one, over more lines, so its letters can be much bigger.
+// Each a picture of its words (sizes a share of the picture's height), the plane it is drawn on (in the month's units), how
+// its fuse runs (`order`: how far along each unit across, and each unit down, counts), and where its small lines begin, from
+// the bottom (`split`), which catch a little after the big ones.
+const LAYOUTS = {
+  wide: {
+    lines: [
+      { text: "Thanks for following along", size: 0.22, weight: 800 },
+      { text: "30 days, 30 worlds. See you next November.", size: 0.075, weight: 600, family: "body" as const }
+    ],
+    canvas: [2048, 512],
+    plane: [8.6, 2.15],
+    order: [1, 0],
+    split: 0.417
+  },
+  tall: {
+    lines: [
+      { text: "Thanks", size: 0.14, weight: 800 },
+      { text: "for following", size: 0.14, weight: 800 },
+      { text: "along", size: 0.14, weight: 800 },
+      // Room for the descenders above where the small lines begin: without it the g of "along" waited for them.
+      { text: "", size: 0.05, weight: 600 },
+      { text: "30 days, 30 worlds.", size: 0.055, weight: 600, family: "body" as const },
+      { text: "See you next November.", size: 0.055, weight: 600, family: "body" as const }
+    ],
+    canvas: [1024, 1024],
+    plane: [4, 4],
+    order: [0.3, 1],
+    split: 0.293
+  }
+};
+type LayoutName = keyof typeof LAYOUTS;
+// Its depth in the month, and how much of the view's width its widest line fills (and, at most, of its height).
+const THANKS = { z: -0.05, across: 0.85, tall: 0.62 };
+// Once everything in view has burned, a fuse runs along the lines, this far a second in the plane's own units (as `order`
+// counts them), the small lines this long after the big ones.
 const FUSE = { speed: 0.36, start: 0.08, second: 0.7 };
-// Where the second line ends and the first begins, from the bottom of the plane (as textTexture lays them out).
-const SPLIT = 0.417;
 // The thanks burning once clicked: how fast its line runs, and how far round it (in screen pixels) a click still counts.
 const ASH = { speed: 1.5, reach: 48 };
-const fuseAt = (u: number, second: boolean, fuse: number) => (fuse - (second ? FUSE.second : 0)) * FUSE.speed + FUSE.start - u;
 
-// The thanks, written in embers once the month has burned: a fuse runs along each line, the letters catching white hot
-// behind it and cooling to a deep breathing orange that never goes out, glinting unevenly through each stroke, with a
-// glow round them; and where the pointer passes, as if blown on, they flare up again.
+// Points on the inked letters of a picture of words, as many as asked, in its plane's units, centred.
+function inkPoints(map: THREE.CanvasTexture, count: number, w: number, h: number) {
+  const canvas = map.image as HTMLCanvasElement;
+  const data = canvas.getContext("2d")?.getImageData(0, 0, canvas.width, canvas.height).data;
+  const inked: number[] = [];
+  if (data) for (let i = 0; i < canvas.width * canvas.height; i += 3) if (data[i * 4 + 3] > 128) inked.push(i);
+  const out = new Float32Array(count * 2);
+  for (let k = 0; k < count; k++) {
+    const i = inked.length ? inked[(Math.random() * inked.length) | 0] : 0;
+    out[k * 2] = ((i % canvas.width) / canvas.width - 0.5) * w;
+    out[k * 2 + 1] = (0.5 - Math.floor(i / canvas.width) / canvas.height) * h;
+  }
+  let [left, right, bottom, top] = [Infinity, -Infinity, Infinity, -Infinity];
+  for (let k = 0; k < out.length; k += 2) {
+    left = Math.min(left, out[k]);
+    right = Math.max(right, out[k]);
+    bottom = Math.min(bottom, out[k + 1]);
+    top = Math.max(top, out[k + 1]);
+  }
+  return { points: out, left, right, bottom, top };
+}
+
+// How long since the fuse passed a point of the words (u, v across and up the plane, 0 to 1): negative still to come.
+const fuseAt = (layout: (typeof LAYOUTS)[LayoutName], u: number, v: number, fuse: number) =>
+  (fuse - (v < layout.split ? FUSE.second : 0)) * FUSE.speed + FUSE.start - (u * layout.order[0] + (1 - v) * layout.order[1]);
+
+// The thanks, written in embers once what was in view has burned: a fuse runs along the lines, the letters catching white
+// hot behind it and cooling to a deep breathing orange that never goes out, glinting unevenly through each stroke, with a
+// glow round them; and where the pointer passes, as if blown on, they flare up again. Both layouts made at once and drawn
+// by the one shader, the picture it reads changed as the layout is: nothing to build when the thanks comes.
 function buildThanks(fire: Field) {
-  // On a phone (a light hub, budget.ts) at half the size each way, a quarter of the memory, and half the taps round each
+  // On a phone (a light hub, budget.ts) at half the size each way, a quarter of the memory, and fewer taps round each
   // letter for its glow: a few hundred pixels across there, it reads the same.
   const light = lightHub();
-  const words = light ? textTexture(LINES, 1024, 256) : textTexture(LINES, 2048, 512);
+  const made = (name: LayoutName) => {
+    const l = LAYOUTS[name];
+    const words = textTexture(l.lines, light ? l.canvas[0] / 2 : l.canvas[0], light ? l.canvas[1] / 2 : l.canvas[1]);
+    return { name, ...l, words, ...inkPoints(words, 1400, l.plane[0], l.plane[1]) };
+  };
+  const layouts = { wide: made("wide"), tall: made("tall") };
   const taps = light ? 6 : 8;
   // The wider glow nearer in there, so too few taps never show as ghost copies of the words.
   const spread = light ? 0.5 : 1;
@@ -60,24 +117,35 @@ function buildThanks(fire: Field) {
   const breath = uniform(new THREE.Vector3(0, 0, 0));
   // Where it was clicked, in the month's units (x, y), when (z), and whether it has been (w).
   const ash = uniform(new THREE.Vector4(0, 0, 0, 0));
+  // The layout's shape (width over height), fuse order and split, as uniforms, so one shader draws either.
+  const ratio = uniform(4);
+  const order = uniform(new THREE.Vector2(1, 0));
+  const split = uniform(LAYOUTS.wide.split);
+  const reads: any[] = [];
+  const read = (at: any) => {
+    const node = texture(layouts.wide.words, at) as any;
+    reads.push(node);
+    return node.a as any;
+  };
   const material = new THREE.MeshBasicNodeMaterial({ transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
   material.fog = false;
   material.colorNode = Fn(() => {
     const p = uv() as any;
-    const ink = texture(words, p).a as any;
+    const ink = read(p);
     let halo: any = float(0);
     let wide: any = float(0);
     for (let k = 0; k < taps; k++) {
       const a = (k / taps) * Math.PI * 2;
-      halo = halo.add(texture(words, p.add(vec2(Math.cos(a) * 0.005, Math.sin(a) * 0.02))).a);
-      wide = wide.add(texture(words, p.add(vec2(Math.cos(a + 0.4) * 0.018 * spread, Math.sin(a + 0.4) * 0.072 * spread))).a);
+      halo = halo.add(read(p.add(vec2(Math.cos(a) * 0.005, ratio.mul(Math.sin(a) * 0.005)))));
+      wide = wide.add(read(p.add(vec2(Math.cos(a + 0.4) * 0.018 * spread, ratio.mul(Math.sin(a + 0.4) * 0.018 * spread)))));
     }
     halo = halo.div(taps);
     wide = wide.div(taps);
     const q = fire.toGroup.mul(vec4(positionWorld, 1)).xy as any;
-    // How long since the fuse passed here, in plane widths: negative still to come.
-    const second = p.y.lessThan(SPLIT) as any;
-    const along = p.x.add(noise(q.mul(6)).mul(0.012)) as any;
+    // How long since the fuse passed here: negative still to come.
+    const second = p.y.lessThan(split) as any;
+    const o = order as any;
+    const along = p.x.mul(o.x).add(p.y.oneMinus().mul(o.y)).add(noise(q.mul(6)).mul(0.012)) as any;
     const lit = fuse.sub(second.select(float(FUSE.second), float(0))).mul(FUSE.speed).add(FUSE.start).sub(along) as any;
     const shown = smoothstep(0, 0.012, lit) as any;
     const flash = exp(lit.max(0).mul(-7)) as any;
@@ -108,12 +176,30 @@ function buildThanks(fire: Field) {
       .add(vec3(1.0, 0.5, 0.12).mul(line.mul(halo.mul(0.9).add(wide.mul(0.5)).add(0.04)))) as any;
     return vec4(rgb.mul(shown), 1);
   })() as any;
-  const geometry = new THREE.PlaneGeometry(THANKS.w, THANKS.h);
+  const geometry = new THREE.PlaneGeometry(1, 1);
   const mesh = new THREE.Mesh(geometry, material);
   mesh.renderOrder = 4;
-  // Points on the letters, in the plane's own units, for embers to lift off.
-  const points = textPoints(LINES, 1400, THANKS.w);
-  return { mesh, geometry, material, words, points, fuse, breath, ash };
+  let current = layouts.wide;
+  // Drawn in this layout from now on: its picture, shape, fuse and split; its plane sized by `fit` (the month's units a
+  // unit of the plane takes).
+  const use = (name: LayoutName) => {
+    current = layouts[name];
+    for (const node of reads) node.value = current.words;
+    ratio.value = current.plane[0] / current.plane[1];
+    order.value.set(current.order[0], current.order[1]);
+    split.value = current.split;
+  };
+  return {
+    mesh,
+    geometry,
+    material,
+    words: [layouts.wide.words, layouts.tall.words],
+    use,
+    layout: () => current,
+    fuse,
+    breath,
+    ash
+  };
 }
 
 // Each swap belongs to one of the warm-up's steps (below).
@@ -167,7 +253,7 @@ export default function Ember({ built, active, onWarm }: { built: CalendarBuilt;
       smoke.material,
       thanks.geometry,
       thanks.material,
-      thanks.words,
+      ...thanks.words,
       air.geometry,
       ...air.materials,
       night.geometry,
@@ -187,7 +273,7 @@ export default function Ember({ built, active, onWarm }: { built: CalendarBuilt;
   // showing the fire's own things.
   const tools = useRef<{ apply: (step: number) => void; show: (how: "on" | "tiny" | "off") => void } | null>(null);
 
-  const state = useRef({ active: false, going: 1, clock: 0, ended: false, endedAt: Infinity, ashAt: Infinity, warm: 0, embers: 0, blow: 0, words: 1, fit: 1, tx: 0, ty: 0 });
+  const state = useRef({ active: false, going: 1, clock: 0, ended: false, endedAt: Infinity, ashAt: Infinity, warm: 0, embers: 0, blow: 0, words: 1, fit: 1, tx: 0, ty: 0, view: { x0: -1e4, y0: -1e4, x1: 1e4, y1: 1e4 } });
 
   useEffect(() => {
     const s = state.current;
@@ -264,6 +350,8 @@ export default function Ember({ built, active, onWarm }: { built: CalendarBuilt;
       thanks.fuse.value = -10;
       thanks.ash.value.set(0, 0, 0, 0);
       s.ashAt = Infinity;
+      s.view = { x0: -1e4, y0: -1e4, x1: 1e4, y1: 1e4 };
+      fire.view.value.set(-1e4, -1e4, 1e4, 1e4);
       s.words = 1;
       darkness.value = 0;
       for (const { light, intensity } of lights) light.intensity = intensity;
@@ -280,8 +368,33 @@ export default function Ember({ built, active, onWarm }: { built: CalendarBuilt;
     finaleActions.hint = hint;
     finaleActions.words = () => (s.active ? s.words : 1);
 
+    // What of the month is in view now, in its plane: where the corners of the view meet it, a little wider all round.
+    // Only that will burn; the rest, unseen, goes at once.
+    const eyeRay = new THREE.Raycaster();
+    const eyeAt = new THREE.Vector3();
+    const eyePlane = new THREE.Plane();
+    const eyeTurn = new THREE.Quaternion();
+    const measureView = () => {
+      group.updateMatrixWorld();
+      group.getWorldQuaternion(eyeTurn);
+      eyePlane.setFromNormalAndCoplanarPoint(eyeAt.set(0, 0, 1).applyQuaternion(eyeTurn), group.localToWorld(new THREE.Vector3()));
+      const v = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      for (const [nx, ny] of CORNERS) {
+        eyeRay.setFromCamera(new THREE.Vector2(nx, ny), camera);
+        if (!eyeRay.ray.intersectPlane(eyePlane, eyeAt)) return { x0: -1e4, y0: -1e4, x1: 1e4, y1: 1e4 };
+        group.worldToLocal(eyeAt);
+        Object.assign(v, { x0: Math.min(v.x0, eyeAt.x), y0: Math.min(v.y0, eyeAt.y), x1: Math.max(v.x1, eyeAt.x), y1: Math.max(v.y1, eyeAt.y) });
+      }
+      const m = 0.35;
+      return { x0: v.x0 - m, y0: v.y0 - m, x1: v.x1 + m, y1: v.y1 + m };
+    };
+    const seen = (x: number, y: number) => x > s.view.x0 && x < s.view.x1 && y > s.view.y0 && y < s.view.y1;
+    const tileSeen = (tile: (typeof tiles)[number]) => tile.home.x + TILE.w / 2 > s.view.x0 && tile.home.x - TILE.w / 2 < s.view.x1 && tile.home.y + TILE.h / 2 > s.view.y0 && tile.home.y - TILE.h / 2 < s.view.y1;
+
     const ignite = (x: number, y: number) => {
       if (!s.active) {
+        s.view = measureView();
+        fire.view.value.set(s.view.x0, s.view.y0, s.view.x1, s.view.y1);
         apply(Infinity);
         show("on");
         s.active = true;
@@ -312,13 +425,16 @@ export default function Ember({ built, active, onWarm }: { built: CalendarBuilt;
         s.going = 1;
         return;
       }
-      const first = tiles.reduce((a, t) => (t.home.x + t.home.y < a.home.x + a.home.y ? t : a), tiles[0]);
+      s.view = measureView();
+      const inSight = tiles.filter(tileSeen);
+      const first = (inSight.length ? inSight : tiles).reduce((a, t) => (t.home.x + t.home.y < a.home.x + a.home.y ? t : a));
       ignite(first.home.x - TILE.w * 0.35, first.home.y - TILE.h * 0.35);
     };
     // A day mostly burned (four of nine points over its tile past the front) is no longer hovered; restored, it is again.
     finaleActions.gone = (n) => {
       const tile = tiles.find((t) => t.day.number === n);
       if (!s.active || !tile) return false;
+      if (!tileSeen(tile)) return true;
       let burned = 0;
       for (let u = -1; u <= 1; u++) for (let v = -1; v <= 1; v++) if (fire.fieldAt(tile.home.x + u * TILE.w * 0.4, tile.home.y + v * TILE.h * 0.4, s.clock) > LATE.face) burned++;
       return burned >= 4;
@@ -346,20 +462,13 @@ export default function Ember({ built, active, onWarm }: { built: CalendarBuilt;
       toNdc(event, pointer.ndc);
       pointer.seen = true;
     };
-    // The thanks' letters, in its plane's units, for knowing where a click on it lands.
-    let [left, right, bottom, top] = [Infinity, -Infinity, Infinity, -Infinity];
-    for (let k = 0; k < thanks.points.length; k += 2) {
-      left = Math.min(left, thanks.points[k]);
-      right = Math.max(right, thanks.points[k]);
-      bottom = Math.min(bottom, thanks.points[k + 1]);
-      top = Math.max(top, thanks.points[k + 1]);
-    }
     const corner = new THREE.Vector3();
     const onPlane = new THREE.Plane();
     // A click on or near the written thanks (within ASH.reach pixels of its letters' box on screen) sets it burning there.
     const burnThanks = (event: PointerEvent) => {
       if (!s.active || s.going < 0 || !s.ended || s.ashAt !== Infinity || s.clock - s.endedAt < 0.6) return false;
       const bounds = dom.getBoundingClientRect();
+      const { left, right, bottom, top } = thanks.layout();
       let [x0, x1, y0, y1] = [Infinity, -Infinity, Infinity, -Infinity];
       for (const [cx, cy] of CORNERS) {
         group.localToWorld(corner.set(s.tx + (cx < 0 ? left : right) * s.fit, s.ty + (cy < 0 ? bottom : top) * s.fit, THANKS.z)).project(camera);
@@ -407,6 +516,12 @@ export default function Ember({ built, active, onWarm }: { built: CalendarBuilt;
     // Each tile, once the calendar has placed it: crumbling as its body burns, and gone once all of it surely has.
     finaleHook.tile = (tile, i) => {
       if (!s.active) return;
+      // Out of view when it was lit: gone at once, unseen.
+      if (!tileSeen(tile)) {
+        tile.face.visible = false;
+        tile.pivot.scale.setScalar(1e-3);
+        return;
+      }
       const { x, y } = tile.home;
       const v = fire.fieldAt(x, y, s.clock);
       const k = THREE.MathUtils.smoothstep(v - LATE.body, -0.4, 0.9);
@@ -475,7 +590,7 @@ export default function Ember({ built, active, onWarm }: { built: CalendarBuilt;
       let sumX = 0;
       const band = (e: number) => e > -0.25 && e < 0.35;
       const emitAt = (x: number, y: number, z: number, e: number, flakes: number) => {
-        if (!band(e) || s.going < 0) return;
+        if (!band(e) || s.going < 0 || !seen(x, y)) return;
         b.group.localToWorld(at.set(x, y, z));
         if (Math.random() < 0.75) sparks.emit(at.x, at.y, at.z, false);
         if (Math.random() < flakes) sparks.emit(at.x, at.y, at.z, true);
@@ -527,23 +642,32 @@ export default function Ember({ built, active, onWarm }: { built: CalendarBuilt;
 
       // Done once the frame, the last to go, has surely burned at its far corners; the fuse is lit then.
       let least = Infinity;
-      for (const [cx, cy] of CORNERS) least = Math.min(least, fire.fieldAt(sx + (cx * (span.x + 0.3)) / 2, sy + (cy * (span.y + 0.3)) / 2 + (cy > 0 ? 1.4 : 0), t));
+      // Over what was in view of the slab, its frame and the title's room above it.
+      const [bx0, bx1] = [Math.max(s.view.x0, sx - span.x / 2 - 0.15), Math.min(s.view.x1, sx + span.x / 2 + 0.15)];
+      const [by0, by1] = [Math.max(s.view.y0, sy - span.y / 2 - 0.15), Math.min(s.view.y1, sy + span.y / 2 + 1.4)];
+      if (bx0 < bx1 && by0 < by1) for (const [cx, cy] of CORNERS) least = Math.min(least, fire.fieldAt(cx < 0 ? bx0 : bx1, cy < 0 ? by0 : by1, t));
       const ended = least > LATE.frame + MARGIN;
       if (ended && s.endedAt === Infinity) {
         s.endedAt = t;
-        // Written where the eye is looking, on the month's plane a little above the middle of the view: on a phone the
-        // view is close on part of the month, and its middle may be far from the slab's.
-        raycaster.setFromCamera(ndc.set(0, 0.06), camera);
+        // Written in the middle of the view, on the month's plane where the view's centre meets it, its words filling most of
+        // the view's width: across on a wide screen, over more lines on a tall one, so its letters can be bigger.
+        const eye = camera as THREE.PerspectiveCamera;
+        const aspect = eye.aspect ?? 1;
+        thanks.use(aspect < 1 ? "tall" : "wide");
+        const { left, right, bottom, top } = thanks.layout();
+        raycaster.setFromCamera(ndc.set(0, 0), camera);
         b.group.getWorldQuaternion(quaternion);
         plane.setFromNormalAndCoplanarPoint(normal.set(0, 0, 1).applyQuaternion(quaternion), b.group.localToWorld(at.set(0, 0, THANKS.z)));
-        if (raycaster.ray.intersectPlane(plane, at)) {
-          b.group.worldToLocal(at);
-          s.tx = at.x;
-          s.ty = at.y;
-        } else {
-          s.tx = sx;
-          s.ty = sy + 0.2;
-        }
+        const met = raycaster.ray.intersectPlane(plane, at);
+        const far = met ? camera.position.distanceTo(at) : camera.position.distanceTo(b.group.getWorldPosition(corner));
+        const high = 2 * far * Math.tan(THREE.MathUtils.degToRad((eye.fov ?? 40) / 2));
+        // (In the group's own units, which the page may have scaled.)
+        const grown = b.group.getWorldScale(corner).x || 1;
+        s.fit = Math.min((THANKS.across * high * aspect) / grown / (right - left), (THANKS.tall * high) / grown / (top - bottom));
+        if (met) b.group.worldToLocal(at);
+        else at.set(sx, sy, THANKS.z);
+        s.tx = at.x - ((left + right) / 2) * s.fit;
+        s.ty = at.y - ((top + bottom) / 2) * s.fit;
       }
       if (ended !== s.ended) {
         s.ended = ended;
@@ -552,19 +676,11 @@ export default function Ember({ built, active, onWarm }: { built: CalendarBuilt;
       const fuse = t - s.endedAt;
       thanks.fuse.value = Number.isFinite(fuse) ? fuse : -10;
 
-      // The thanks and the air over the month, where the slab is.
-      const tx = Number.isFinite(s.endedAt) ? s.tx : sx;
-      const ty = Number.isFinite(s.endedAt) ? s.ty : sy + 0.2;
-      // As wide as most of the view at the month's distance, however the month is laid out, up to a little over its own size.
-      b.group.getWorldPosition(at);
-      const eye = camera as THREE.PerspectiveCamera;
-      const across = 2 * camera.position.distanceTo(at) * Math.tan(THREE.MathUtils.degToRad((eye.fov ?? 40) / 2)) * (eye.aspect ?? 1);
-      // (In the group's own units, which the page may have scaled.)
-      const grown = b.group.getWorldScale(corner).x || 1;
-      const fit = Math.min(1.6, (across * ((eye.aspect ?? 1) < 1 ? 0.88 : 0.7)) / grown / THANKS.w);
+      // The thanks where it was placed as the fuse was lit, and the air over the month, where the slab is.
+      const { tx, ty, fit } = s;
+      const layout = thanks.layout();
       thanks.mesh.position.set(tx, ty, THANKS.z);
-      thanks.mesh.scale.setScalar(fit);
-      Object.assign(s, { fit, tx, ty });
+      thanks.mesh.scale.set(layout.plane[0] * fit, layout.plane[1] * fit, 1);
       // How far the thanks has burned at one of its letters, from the click, as the shader has it but for its raggedness.
       const ashed = (x: number, y: number) => (s.ashAt === Infinity ? -1e4 : Math.max(0, t - s.ashAt) * ASH.speed - Math.hypot(x - thanks.ash.value.x, y - thanks.ash.value.y));
       air.place(sx, sy, span.x, span.y, TILE.d / 2 + 0.12);
@@ -572,7 +688,8 @@ export default function Ember({ built, active, onWarm }: { built: CalendarBuilt;
       thanks.mesh.visible = fuse > 0;
       for (const mesh of air.meshes) mesh.visible = !ended;
       // Embers lifting off the letters: a burst along the fuse as it runs, a few always, more where the pointer blows.
-      const points = thanks.points;
+      const points = layout.points;
+      const [pw, ph] = layout.plane;
       const n = points.length / 2;
       if (s.going > 0 && fuse > 0) {
         s.embers += dt * (8 + s.blow * 90);
@@ -581,8 +698,7 @@ export default function Ember({ built, active, onWarm }: { built: CalendarBuilt;
           const p = (Math.random() * n) | 0;
           const px = points[p * 2];
           const py = points[p * 2 + 1];
-          const u = px / THANKS.w + 0.5;
-          const lit = fuseAt(u, py / THANKS.h + 0.5 < SPLIT, fuse);
+          const lit = fuseAt(layout, px / pw + 0.5, py / ph + 0.5, fuse);
           if (lit < 0) continue;
           const x = tx + px * fit;
           const y = ty + py * fit;
@@ -597,7 +713,7 @@ export default function Ember({ built, active, onWarm }: { built: CalendarBuilt;
         // The fuse itself spits as it goes.
         for (let k = 0; k < 30; k++) {
           const p = (Math.random() * n) | 0;
-          const lit = fuseAt(points[p * 2] / THANKS.w + 0.5, points[p * 2 + 1] / THANKS.h + 0.5 < SPLIT, fuse);
+          const lit = fuseAt(layout, points[p * 2] / pw + 0.5, points[p * 2 + 1] / ph + 0.5, fuse);
           if (lit < 0 || lit > 0.02 || ashed(tx + points[p * 2] * fit, ty + points[p * 2 + 1] * fit) > -0.1) continue;
           b.group.localToWorld(at.set(tx + points[p * 2] * fit, ty + points[p * 2 + 1] * fit, THANKS.z + 0.03));
           sparks.emit(at.x, at.y, at.z, false, 0.8);
@@ -680,10 +796,13 @@ export default function Ember({ built, active, onWarm }: { built: CalendarBuilt;
       w.probe = s.warm < WARM.steps - 1 ? (made.swaps.find((swap) => swap.step === s.warm)?.mesh ?? null) : made.thanks.mesh;
       if (w.probe) w.probe.onAfterRender = () => void w.drawn++;
     }
-    if (w.drawn < 2 && ++w.frames < WARM.patience && w.probe) return;
+    // The thanks drawn in each of its layouts in turn, so both its pictures are on the GPU before it is written.
+    if (s.warm === WARM.steps - 1) made.thanks.use(w.frames % 2 ? "tall" : "wide");
+    if ((w.drawn < 2 || w.frames < 3) && ++w.frames < WARM.patience && w.probe) return;
     if (++s.warm < WARM.steps) return;
     t.apply(-1);
     t.show("off");
+    made.thanks.use("wide");
     finish();
   });
 

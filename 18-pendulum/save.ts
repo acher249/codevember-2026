@@ -18,15 +18,33 @@ camera.lookAt(0, 0, 0);
 camera.updateMatrixWorld();
 const targetFor = (size: number) => new THREE.RenderTarget(size, size, { type: THREE.HalfFloatType });
 
+// The canvas drawn from overhead into the save's target. Only what lies under the overhead view is drawn, as before the
+// room's static pieces were merged (merge.ts): a merged mesh spans the room, so its bounds reach into this view though
+// none of its triangles do, and drawn here it would build its pipelines for this target too. And the renderer's extra
+// outputs (Post's scene pass sets them while a compile runs through it) are put aside: this target has one unnamed
+// texture, and a material built against named outputs gets an empty output struct, a WGSL error.
+function drawFromAbove(renderer: THREE.WebGPURenderer, scene: THREE.Scene, target: THREE.RenderTarget) {
+  const merged: THREE.Object3D[] = [];
+  scene.traverse((o) => {
+    if (o.userData.merged && o.visible) merged.push(o);
+  });
+  merged.forEach((o) => (o.visible = false));
+  const before = renderer.getRenderTarget();
+  const outputs = renderer.getMRT();
+  renderer.setMRT(null);
+  renderer.setRenderTarget(target);
+  renderer.render(scene, camera);
+  renderer.setRenderTarget(before);
+  renderer.setMRT(outputs);
+  merged.forEach((o) => (o.visible = true));
+}
+
 // The whole save run once behind the loader, at full size and read back, without the picture: every pipeline, buffer
 // and table it needs is made now, so the first press costs no more than any other.
 export function prepareSave(renderer: THREE.WebGPURenderer, scene: THREE.Scene) {
   halfToSrgb();
   const target = targetFor(SIZE);
-  const before = renderer.getRenderTarget();
-  renderer.setRenderTarget(target);
-  renderer.render(scene, camera);
-  renderer.setRenderTarget(before);
+  drawFromAbove(renderer, scene, target);
   renderer
     .readRenderTargetPixelsAsync(target, 0, 0, SIZE, SIZE)
     .catch(() => undefined)
@@ -57,10 +75,7 @@ export async function savePainting(renderer: THREE.WebGPURenderer, scene: THREE.
   if (upright) upright.rotation.y = 0;
   const shown = hide.map((o) => o.visible);
   hide.forEach((o) => (o.visible = false));
-  const before = renderer.getRenderTarget();
-  renderer.setRenderTarget(target);
-  renderer.render(scene, camera);
-  renderer.setRenderTarget(before);
+  drawFromAbove(renderer, scene, target);
   hide.forEach((o, k) => (o.visible = shown[k]));
   if (upright) upright.rotation.y = turned;
   snapshot.value = 0;

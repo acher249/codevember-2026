@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import * as THREE from "three/webgpu";
-import { attribute, cameraFar, cameraNear, cameraPosition, color, cross, exp, float, fract, Fn, max, min, mix, mx_noise_float, normalize, perspectiveDepthToViewZ, positionGeometry, positionView, positionWorld, screenUV, sin, smoothstep, step, time, uniform, uv, vec3, vec4 } from "three/tsl";
+import { attribute, cameraFar, cameraNear, cameraPosition, color, cross, exp, float, fract, Fn, If, max, min, mix, mx_noise_float, normalize, perspectiveDepthToViewZ, positionGeometry, positionView, positionWorld, screenUV, sin, smoothstep, step, time, uniform, uv, vec3, vec4 } from "three/tsl";
 import { useDispose } from "../shared/engine/dispose";
 import { focusDistance, OVERLAY_LAYER, overlayLink } from "../shared/engine/Post";
 import { lehmer } from "../shared/engine/random";
@@ -103,9 +103,14 @@ export function WindowLight({ dust }: { dust: number }) {
             const barU = fract(mid.x.mul(WINDOWS.cols)) as any;
             const barV = fract(mid.y.mul(WINDOWS.rows)) as any;
             const bars = smoothstep(0.0, 0.035, min(barU, float(1).sub(barU))).mul(smoothstep(0.0, 0.045, min(barV, float(1).sub(barV)))) as any;
-            // Motes in the air make it stir a little.
-            const atWorld = cameraPosition.add(dir.mul(into.add(out).mul(0.5))) as any;
-            const stir = mx_noise_float(atWorld.mul(1.6).add(vec3(t.mul(0.05), t.mul(-0.03), 0))).mul(0.25).add(0.9) as any;
+            // Motes in the air make it stir a little. Worked out only where the eye's line runs through some of the beam:
+            // elsewhere (the beam's far end under the floor, behind a wall) the glow is zero whatever it is, and a noise a
+            // pixel over four beams is the bulk of their cost.
+            const stir = float(0.9).toVar();
+            If(length.greaterThan(0), () => {
+              const atWorld = cameraPosition.add(dir.mul(into.add(out).mul(0.5))) as any;
+              stir.assign(mx_noise_float(atWorld.mul(1.6).add(vec3(t.mul(0.05), t.mul(-0.03), 0))).mul(0.25).add(0.9));
+            });
             const glow = length.mul(edges).mul(leaving).mul(bars.mul(0.7).add(0.3)).mul(stir).mul(0.2) as any;
             return vec4(color(SUN_COLOUR).mul(glow), 1);
           })() as any;

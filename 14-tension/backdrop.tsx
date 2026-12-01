@@ -3,7 +3,7 @@
 import { useFrame } from "@react-three/fiber";
 import { useMemo } from "react";
 import * as THREE from "three/webgpu";
-import { Fn, attribute, cameraPosition, color, dot, max, mix, mx_fractal_noise_float, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, time, uniform, vec3, vec4 } from "three/tsl";
+import { Fn, attribute, cameraPosition, dot, max, mix, mx_fractal_noise_float, normalize, positionGeometry, positionWorld, pow, sin, smoothstep, time, uniform, vec3, vec4 } from "three/tsl";
 import { useDispose } from "../shared/engine/dispose";
 import type { QualityTier } from "../shared/engine/types";
 import { mulberry32 } from "./web";
@@ -120,7 +120,10 @@ export function Bokeh({ look, tier }: { look: Look; tier: QualityTier }) {
     const right = normalize(vec3(toEye.z, 0, toEye.x.negate())) as any;
     const upward = normalize(toEye.cross(right).negate()) as any;
     material.positionNode = centre.add(right.mul(positionGeometry.x.mul(placed.w))).add(upward.mul(positionGeometry.y.mul(placed.w))) as any;
-    const colours = look.bokeh.map((c) => color(c));
+    // Three colours held in uniforms, so every weather's bokeh is one shader, compiled once. A weather with two repeats
+    // its last in the third slot, which no disc of it picks (its tints run below 2), and mixing it in by exactly 0
+    // leaves the colour as it was.
+    const colours = [0, 1, 2].map((i) => uniform(new THREE.Color(look.bokeh[Math.min(i, look.bokeh.length - 1)])));
     const pickTint = (k: any) => colours.reduce((acc: any, c: any, i: number) => (i === 0 ? c : mix(acc, c, k.greaterThan(i).select(1, 0))), colours[0]);
     material.colorNode = Fn(() => {
       const r = positionGeometry.xy.length() as any;

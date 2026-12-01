@@ -23,6 +23,7 @@ import {
   pow,
   smoothstep,
   texture,
+  uniform,
   uv,
   vec2,
   vec3
@@ -64,7 +65,13 @@ const LIMBS: Limb[] = [
   { points: [v([1.5, 3.05, -1.1]), v([2.2, 4.7, -2.4]), v([3.0, 6.8, -4.2])], from: 0.15, to: 0.04, twigs: 3, leaves: 2 },
   { points: [v([2.6, -2.65, -0.5]), v([3.6, -4.6, -1.5]), v([4.6, -7.2, -3.2])], from: 0.14, to: 0.04, twigs: 3, leaves: 2 },
   // The branches the web is strung between, out of the limbs.
-  { points: [v([-1.6, -2.9, -1.6]), v([-2.0, -1.8, -0.6]), v(anchorPoint(4)), v(anchorPoint(5)), v(anchorPoint(0)), v([0.7, 1.85, -0.2]), v([1.4, 2.95, -1.1])], from: 0.14, to: 0.09, twigs: 7, leaves: 4 },
+  {
+    points: [v([-1.6, -2.9, -1.6]), v([-2.0, -1.8, -0.6]), v(anchorPoint(4)), v(anchorPoint(5)), v(anchorPoint(0)), v([0.7, 1.85, -0.2]), v([1.4, 2.95, -1.1])],
+    from: 0.14,
+    to: 0.09,
+    twigs: 7,
+    leaves: 4
+  },
   { points: [v([3.6, 3.3, -1.1]), v([2.4, 1.5, -0.35]), v(anchorPoint(1)), v([0.85, 1.12, 0.06])], from: 0.08, to: 0.012, twigs: 4, leaves: 3 },
   { points: [v([2.0, -2.8, -0.65]), v([1.5, -1.8, -0.2]), v(anchorPoint(2)), v([1.25, -0.25, 0.03])], from: 0.05, to: 0.009, twigs: 2, leaves: 2 },
   { points: [v([-0.4, -3.0, -1.2]), v([-0.5, -2.0, -0.3]), v(anchorPoint(3)), v([0.12, -0.92, 0.05])], from: 0.032, to: 0.006, twigs: 1, leaves: 1 }
@@ -212,7 +219,6 @@ function grow(fine: number) {
     const end = Math.max(0.0018, r * 0.22);
     const forks = level < depth ? Array.from({ length: 1 + Math.floor(random() * 3) }, () => 0.25 + random() * 0.6).sort() : [];
     const g = barkTube(curve, r, end, seed, [0.02, ...forks], fine * (level ? 0.6 : 0.8));
-    geometries.push(g);
     bark.push(g);
     tips.push({ at: curve.getPointAt(1), along: curve.getTangentAt(1), r: end });
     forks.forEach((t, n) => {
@@ -220,7 +226,11 @@ function grow(fine: number) {
       // Off to one side of the parent, by thirty to sixty degrees.
       const side = new THREE.Vector3(random() - 0.5, random() - 0.5, random() - 0.5).cross(along).normalize();
       const turn = 0.5 + random() * 0.5;
-      const heading = along.clone().multiplyScalar(Math.cos(turn)).addScaledVector(side, Math.sin(turn)).add(new THREE.Vector3(0, 0.15, 0));
+      const heading = along
+        .clone()
+        .multiplyScalar(Math.cos(turn))
+        .addScaledVector(side, Math.sin(turn))
+        .add(new THREE.Vector3(0, 0.15, 0));
       twig(curve.getPointAt(t), heading, (r + (end - r) * t) * 0.62, length * (0.45 + random() * 0.25), level + 1, seed * 3 + n + 1);
     });
     // Leaves toward the ends of the finest twigs.
@@ -232,7 +242,6 @@ function grow(fine: number) {
     const forks = Array.from({ length: limb.twigs }, () => 0.12 + random() * 0.8).sort();
     const knots = Array.from({ length: 2 }, () => 0.1 + random() * 0.8);
     const geometry = barkTube(curve, limb.from, limb.to, 100 + li, [...forks, ...knots], fine);
-    geometries.push(geometry);
     bark.push(geometry);
     tips.push({
       at: curve.getPointAt(1),
@@ -243,7 +252,11 @@ function grow(fine: number) {
     forks.forEach((t, k) => {
       const at = curve.getPointAt(t);
       const r = (limb.from + (limb.to - limb.from) * t ** 0.75) * 0.5;
-      const away = new THREE.Vector3(at.x, at.y, 0).normalize().multiplyScalar(0.6).add(new THREE.Vector3(0, 0.35, -0.6)).addScaledVector(curve.getTangentAt(t), random() - 0.3);
+      const away = new THREE.Vector3(at.x, at.y, 0)
+        .normalize()
+        .multiplyScalar(0.6)
+        .add(new THREE.Vector3(0, 0.35, -0.6))
+        .addScaledVector(curve.getTangentAt(t), random() - 0.3);
       // A heavy limb puts out branches, not twigs: the thicker, the longer.
       twig(at, away, r, (0.3 + random() * 0.5) * Math.max(1, r / 0.03), 0, 200 + li * 37 + k * 5);
     });
@@ -273,14 +286,12 @@ function grow(fine: number) {
     turn.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (random() - 0.5) * 2.4));
     return place(l.at, turn, l.size);
   });
-  return {
-    bark,
-    leafGeo,
-    budGeo,
-    buds,
-    leafAt,
-    geometries: [...geometries, ...bark]
-  };
+  // Every limb and twig merged into one, here, so the hundreds of separate tubes are not kept alive beside it: they were
+  // never drawn, so never on the GPU, but held their arrays in memory for the whole visit (about 29 MB on the high tier,
+  // 9 MB on the low).
+  const merged = mergeGeometries(bark);
+  geometries.push(merged);
+  return { merged, leafGeo, budGeo, buds, leafAt, geometries };
 }
 
 // What it is made of in one version's weather.
@@ -304,10 +315,12 @@ function dress(look: Look, scans: Scans) {
   const patch = smoothstep(0.2, 0.36, mx_fractal_noise_float(positionLocal.mul(14), 3, 2, 0.55).add(facingUp.mul(0.25)).sub(0.15)) as any;
   const lobes = smoothstep(0.0, 0.25, mx_noise_float(positionLocal.mul(90))) as any;
   wood = mix(wood, mix(color("#7d8a6c"), color("#a9b494"), lobes).mul(height.mul(0.5).add(0.6)), patch.mul(deep.oneMinus()).mul(0.75));
-  if (wet) wood = wood.mul(0.55);
+  // The storm's wetness as uniforms rather than written into the shader, so every weather's bark is one shader, built
+  // once; multiplying by exactly 1 in the others changes no pixel.
+  wood = wood.mul(uniform(wet ? 0.55 : 1));
   bark.colorNode = wood;
   const rough = texture(scans.rough, scan).r as any;
-  bark.roughnessNode = (wet ? rough.mul(0.45) : rough) as any;
+  bark.roughnessNode = rough.mul(uniform(wet ? 0.45 : 1)) as any;
   // Backlit, the edge of a twig glows with the fine fuzz and lichen on it.
   bark.emissiveNode = Fn(() => {
     const V = normalize(cameraPosition.sub(positionWorld)) as any;
@@ -350,7 +363,9 @@ function dress(look: Look, scans: Scans) {
       .mul(0.5)
       .add(0.5)
   ) as any;
-  let leaf: any = mix(color(look.leaf) as any, (color(look.leaf) as any).mul(vec3(1.25, 1.2, 0.8)), lx);
+  // The leaf's colour as a uniform, the same value a constant would carry, so the four weathers share one leaf shader.
+  const leafColour = uniform(new THREE.Color(look.leaf)) as any;
+  let leaf: any = mix(leafColour, leafColour.mul(vec3(1.25, 1.2, 0.8)), lx);
   leaf = leaf.mul(
     mx_fractal_noise_float(vec3(lx.mul(12), ly.mul(12), 1), 3, 2, 0.5)
       .mul(0.18)
@@ -385,7 +400,7 @@ export function Garden({ version, fine = 1 }: { version: Version; fine?: number 
   const dressed = useMemo(() => KINDS.map((v) => dress(LOOKS[v], scans)), [scans]);
   useDispose(scans.colour, scans.normal, scans.height, scans.rough);
   // Three draws for each: every limb and twig merged into one, and the buds and leaves each instanced.
-  const merged = useMemo(() => mergeGeometries(shapes.bark), [shapes]);
+  const merged = shapes.merged;
   const groups = useMemo(
     () =>
       dressed.map((materials) => {
@@ -404,7 +419,6 @@ export function Garden({ version, fine = 1 }: { version: Version; fine?: number 
       }),
     [shapes, dressed, merged]
   );
-  useDispose(merged);
   useDispose(...shapes.geometries);
   useDispose(...dressed.flatMap((m) => [m.bark, m.leafMaterial, m.budMaterial]));
 

@@ -14,7 +14,7 @@ import { sound } from "@/shared/engine/sound";
 import { LookContext } from "@/shared/engine/Stage";
 import type { Look } from "@/shared/engine/types";
 import { promptDayFor } from "@/shared/days";
-import { returnState } from "../returning";
+import { entry, returnState } from "../returning";
 import { flick, hubSound } from "../sounds";
 import { buildPage, FLAT, loadFonts, PAGE_FOV, PX, type Item } from "../hub/Hub";
 import { snap } from "../hub/text";
@@ -256,7 +256,7 @@ export function Unfold({ layout, month, rest, landing, look, palette, children }
   useEffect(() => {
     const r = run.current;
     r.still = stillness();
-    const back = finaleState().on || (returnState().phase === "crossing" && unfold.lastView === "3d");
+    const back = finaleState().on || (returnState().phase === "crossing" && entry.from === "3d");
     r.morph = back ? 1 : 0;
     r.finale = finaleState().on;
     // The page rises into view once the loader has gone, not behind it; and not at all under the plain page (HubPage.tsx),
@@ -368,7 +368,7 @@ export function Unfold({ layout, month, rest, landing, look, palette, children }
       }
       if (item.card) {
         kept.scroll = r.target;
-        unfold.lastView = "2d";
+        entry.from = "2d";
         sound.play("click", { gain: 0.3 });
         router.push(`${HUB}${item.card.layout.slug}/`);
       }

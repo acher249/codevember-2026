@@ -581,9 +581,39 @@ export function makePile(v: Carving, mesh: THREE.InstancedMesh, frames: THREE.Ma
     const middle = (Math.min(...xs) + Math.max(...xs)) / 2;
     tiles.forEach((p, k) => {
       if (!whole[p]) return;
+      if (!seen(p)) return vanish(p);
       const far = Math.hypot((xs[k] - middle) * 0.7, top - ys[k]);
       pending.push({ at: clock + 0.3 + Math.pow(far, 0.9) * 0.8 + Math.random() * 0.45, piece: p, point: null });
     });
+  }
+
+  // A piece out of view, gone at once and unseen: no cubes let loose, nothing drawn, and back at once when it all comes
+  // back. `seen` says whether a piece is in view now (the caller's, from the camera).
+  const vanished = new Uint8Array(P);
+  let seen: (p: number) => boolean = () => true;
+  function vanish(p: number) {
+    if (!whole[p] || stage !== "standing") return false;
+    whole[p] = false;
+    vanished[p] = 1;
+    shake[p] = 0;
+    return true;
+  }
+  // Each piece's own box, in its frame, for the caller to test against the view.
+  const pieceBox = v.pieces.map((piece) => {
+    const box = new THREE.Box3();
+    for (let i = piece.start; i < piece.start + piece.count; i++) box.expandByPoint(at.fromArray(v.local, i * 3));
+    return box;
+  });
+  // The cubes free to make the message: how many of the posters' faces, and in all.
+  function available() {
+    let faces = 0;
+    let total = 0;
+    for (let i = 0; i < N; i++)
+      if (state[i] === REST || state[i] === LOOSE) {
+        total++;
+        if (v.kind[i] === FACE_CUBE) faces++;
+      }
+    return { faces, total };
   }
 
   // One piece struck sets off the whole month, like the first domino: it breaks at once, from where it was struck, and
@@ -598,6 +628,9 @@ export function makePile(v: Carving, mesh: THREE.InstancedMesh, frames: THREE.Ma
     breakPiece(p, point);
     tiles.forEach((q) => {
       if (!whole[q]) return;
+      // Out of view (a phone sees a few days of the month): gone at once, unseen, so the breaking spreads only through
+      // what can be seen and is over as soon there as on a screen that shows it all.
+      if (!seen(q)) return vanish(q);
       const f = frames[q].elements;
       // How many tiles away, the grid's rows a little further apart than its columns.
       const far = Math.hypot((f[12] - x) / 1.14, (f[13] - y) / 1.39);
@@ -648,10 +681,20 @@ export function makePile(v: Carving, mesh: THREE.InstancedMesh, frames: THREE.Ma
         toPlace++;
       }
     };
-    assign(front, faces, 0.15, 1.3);
-    const backing = rest.concat(ceramic.slice(small.length, small.length + Math.max(0, back.length - rest.length)));
-    assign(back, backing.sort((a, b) => pos[a * 3] - pos[b * 3]), 0, 1.3);
-    assign(small, ceramic.slice(0, small.length), 10 * 0.38 + 0.4, 1.4);
+    // The small line from the ceramic, the front from the poster cubes, the backing from the slab's and the rest. Where
+    // there are too few of a kind (on a phone only the days in view come down), the others make up the difference.
+    let others = rest.slice();
+    let left = ceramic.slice(small.length);
+    const smallCubes = ceramic.slice(0, small.length);
+    if (smallCubes.length < small.length) smallCubes.push(...others.splice(0, small.length - smallCubes.length));
+    const short = Math.max(0, front.length - faces.length);
+    const frontCubes = short ? faces.concat(left.splice(0, short)) : faces;
+    if (frontCubes.length < front.length) frontCubes.push(...others.splice(0, front.length - frontCubes.length));
+    others = others.concat(left.slice(0, Math.max(0, back.length - others.length)));
+    left = [];
+    assign(front, frontCubes, 0.15, 1.3);
+    assign(back, others.sort((a, b) => pos[a * 3] - pos[b * 3]), 0, 1.3);
+    assign(small, smallCubes, 10 * 0.38 + 0.4, 1.4);
     reheap();
   }
 
@@ -690,6 +733,7 @@ export function makePile(v: Carving, mesh: THREE.InstancedMesh, frames: THREE.Ma
   // Put back at once, as built: every piece whole, every cube home and hidden, nothing pending, glowing or heaped.
   function reset() {
     whole.fill(true);
+    vanished.fill(0);
     hits.fill(0);
     shake.fill(0);
     homing.fill(0);
@@ -744,6 +788,18 @@ export function makePile(v: Carving, mesh: THREE.InstancedMesh, frames: THREE.Ma
     pending.length = 0;
     dropping = false;
     homing.fill(0);
+    // What went unseen is simply there again.
+    v.pieces.forEach((_, p) => {
+      if (!vanished[p]) return;
+      vanished[p] = 0;
+      whole[p] = true;
+    });
+    if (whole.every((w) => w)) {
+      stage = "standing";
+      allDownAt = -1;
+      freeSlots();
+      return;
+    }
     v.pieces.forEach((piece, p) => {
       if (whole[p]) return;
       const kind = piece.kind;
@@ -816,12 +872,13 @@ export function makePile(v: Carving, mesh: THREE.InstancedMesh, frames: THREE.Ma
       if (pending[k].at > clock) continue;
       const { piece, point } = pending[k];
       pending.splice(k, 1);
-      breakPiece(piece, point);
+      if (seen(piece)) breakPiece(piece, point);
+      else vanish(piece);
     }
     if (stage === "standing" && allDownAt < 0 && tiles.every((p) => !whole[p])) allDownAt = clock;
     if (stage === "standing" && allDownAt >= 0) {
-      if (clock > allDownAt + 0.6) breakPiece(v.slab, null);
-      if (clock > allDownAt + 1.2) v.pieces.forEach((piece, p) => (piece.kind === "title" || piece.kind === "badge") && breakPiece(p, null));
+      if (clock > allDownAt + 0.6) (seen(v.slab) ? breakPiece : vanish)(v.slab, null);
+      if (clock > allDownAt + 1.2) v.pieces.forEach((piece, p) => (piece.kind === "title" || piece.kind === "badge") && (seen(p) ? breakPiece : vanish)(p, null));
     }
 
     // Loose cubes stepped, flights on their curves.
@@ -992,6 +1049,12 @@ export function makePile(v: Carving, mesh: THREE.InstancedMesh, frames: THREE.Ma
     collapse,
     letterBox,
     reset,
+    vanish,
+    pieceBox,
+    available,
+    set seen(test: (p: number) => boolean) {
+      seen = test;
+    },
     leanMost: () => lean.reduce((a, b) => Math.max(a, b), 0),
     // The light along the message run again from its start, for testing.
     replay: () => {

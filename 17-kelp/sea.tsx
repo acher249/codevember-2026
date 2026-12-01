@@ -3,7 +3,38 @@
 import { useFrame, useThree } from "@react-three/fiber";
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three/webgpu";
-import { Fn, attribute, cameraFar, cameraNear, cameraPosition, color, cos, cross, dot, exp, float, length, max, mix, mod, normalize, perspectiveDepthToViewZ, positionGeometry, positionView, positionWorld, pow, reflect, screenUV, sin, smoothstep, uniform, varying, vec2, vec3, vec4 } from "three/tsl";
+import {
+  Fn,
+  attribute,
+  cameraFar,
+  cameraNear,
+  cameraPosition,
+  color,
+  cos,
+  cross,
+  dot,
+  exp,
+  float,
+  length,
+  max,
+  mix,
+  mod,
+  normalize,
+  perspectiveDepthToViewZ,
+  positionGeometry,
+  positionView,
+  positionWorld,
+  pow,
+  reflect,
+  screenUV,
+  sin,
+  smoothstep,
+  uniform,
+  varying,
+  vec2,
+  vec3,
+  vec4
+} from "three/tsl";
 import { useDispose } from "../shared/engine/dispose";
 import { lehmer } from "../shared/engine/random";
 import { OVERLAY_LAYER, overlayLink } from "../shared/engine/Post";
@@ -55,7 +86,11 @@ const waves = (xz: any, fine: any) => {
     const w = w0 / Math.sqrt(WAVE_SCALE);
     const a = a0 * WAVE_SCALE;
     const d = vec2(dx, dz).normalize() as any;
-    const p = xz.dot(d).mul(k).sub(t.mul(w)).add(i * 1.7) as any;
+    const p = xz
+      .dot(d)
+      .mul(k)
+      .sub(t.mul(w))
+      .add(i * 1.7) as any;
     // The finer, the more it fades with distance.
     const keep = i < 3 ? float(1) : fine;
     const amp = sea.swell.mul(0.5).add(0.6).mul(a).mul(keep) as any;
@@ -128,8 +163,18 @@ export function Surface({ fine }: { fine: number }) {
       // Less gets through toward the window's edge, where the surface turns to a mirror.
       const passes = float(1).sub(pow(float(1).sub(cosT), 5)) as any;
       // Through the window the light is also gathered and spread by the waves into a moving net.
-      const net = threads(P.xz.div(3.2 * WAVE_SCALE).add(g.mul(0.4)), sea.clock.mul(0.42 / Math.sqrt(WAVE_SCALE)).mul(sea.flicker).add(23)) as any;
-      const sky = sea.shallow.mul(air).mul(net.mul(0.45).add(0.85)).mul(passes).add(sea.sun.mul(sea.power).mul(sunAbove.add(net.mul(0.08)).add(0.05))) as any;
+      const net = threads(
+        P.xz.div(3.2 * WAVE_SCALE).add(g.mul(0.4)),
+        sea.clock
+          .mul(0.42 / Math.sqrt(WAVE_SCALE))
+          .mul(sea.flicker)
+          .add(23)
+      ) as any;
+      const sky = sea.shallow
+        .mul(air)
+        .mul(net.mul(0.45).add(0.85))
+        .mul(passes)
+        .add(sea.sun.mul(sea.power).mul(sunAbove.add(net.mul(0.08)).add(0.05))) as any;
       // Outside the window the surface is a rippling mirror of the lit water below, not a dark lid: the water's own
       // colour, lighter on the faces of the waves that catch the light from below and darker in their troughs.
       const mirrored = haze(reflect(V, N.negate())) as any;
@@ -224,7 +269,13 @@ export function Shafts({ count, long, spread }: { count: number; long: number; s
     // How much light the waves are gathering into the shaft just now: the same for the whole shaft, so worked out once
     // per corner rather than at every point of it.
     const net = threads(top0.xz.div(sea.cell.mul(4)), t0.mul(0.42).mul(sea.flicker).add(23)) as any;
-    const gathered = varying(sin(t0.mul(0.31).add(A.z)).mul(sin(t0.mul(0.19).add(A.z.mul(1.7)))).mul(0.3).add(0.4).add(smoothstep(0.02, 0.3, net).mul(0.9))) as any;
+    const gathered = varying(
+      sin(t0.mul(0.31).add(A.z))
+        .mul(sin(t0.mul(0.19).add(A.z.mul(1.7))))
+        .mul(0.3)
+        .add(0.4)
+        .add(smoothstep(0.02, 0.3, net).mul(0.9))
+    ) as any;
     material.colorNode = Fn(() => {
       const P = positionWorld as any;
       const across = S.x as any;
@@ -233,10 +284,15 @@ export function Shafts({ count, long, spread }: { count: number; long: number; s
       // (Edges low to high throughout: smoothstep with them reversed is undefined on some GPUs.)
       const soft = exp(across.mul(across).mul(-4.5)).sub(0.011).max(0) as any;
       // Strong near the top, fading slowly down into the blue, and coming in softly from the surface so no plane's end shows.
-      const fall = float(1).div(depth.mul(0.09).add(1)).mul(smoothstep(0, 2.5, depth)).mul(float(1).sub(smoothstep(LONG * 0.55, LONG, depth))) as any;
+      const fall = float(1)
+        .div(depth.mul(0.09).add(1))
+        .mul(smoothstep(0, 2.5, depth))
+        .mul(float(1).sub(smoothstep(LONG * 0.55, LONG, depth))) as any;
       const t = sea.clock as any;
       const breathe = gathered;
-      const ripple = sin(depth.mul(0.31).sub(t.mul(0.23)).add(S.z.mul(2.3))).mul(0.15).add(0.85) as any;
+      const ripple = sin(depth.mul(0.31).sub(t.mul(0.23)).add(S.z.mul(2.3)))
+        .mul(0.15)
+        .add(0.85) as any;
       const toP = P.sub(cameraPosition) as any;
       const d = length(toP) as any;
       const near = smoothstep(1.5, 6, d) as any;
@@ -252,7 +308,14 @@ export function Shafts({ count, long, spread }: { count: number; long: number; s
       const along = float(1).sub(smoothstep(0.85, 0.995, toP.div(d).dot(downward).abs())) as any;
       const bright = soft.mul(fall).mul(breathe.mul(breathe).mul(0.8).add(0.2)).mul(ripple).mul(near).mul(facing).mul(above).mul(under).mul(along).mul(sea.shafts).mul(sea.power).mul(0.04) as any;
       // Lit water seen through the water between it and the eye, which turns it blue the further it is.
-      return vec4((sea.sun as any).mul(vec3(0.7, 0.92, 1)).mul(bright).mul(through(d.mul(1.4))).max(0), 1);
+      return vec4(
+        (sea.sun as any)
+          .mul(vec3(0.7, 0.92, 1))
+          .mul(bright)
+          .mul(through(d.mul(1.4)))
+          .max(0),
+        1
+      );
     })() as any;
     const mesh = new THREE.Mesh(geometry, material);
     mesh.frustumCulled = false;
@@ -308,12 +371,30 @@ export function Snow({ count, silt = false }: { count: number; silt?: boolean })
     // Wandering, sinking slowly (the weed slower), and carried along by the current.
     const carried = sea.carried as any;
     const sink = mix(float(0.025), float(0.012), fleck) as any;
-    const drift = vec3(sin(t.mul(0.13).add(s.w.mul(40))).mul(0.4).add(carried.x), t.mul(sink.negate()).add(sin(t.mul(0.2).add(s.w.mul(9))).mul(0.2)), cos(t.mul(0.11).add(s.w.mul(30))).mul(0.4).add(carried.y)) as any;
-    const centre = mod(s.xyz.add(drift).sub(eye), BOX).add(eye).sub(BOX / 2) as any;
+    const drift = vec3(
+      sin(t.mul(0.13).add(s.w.mul(40)))
+        .mul(0.4)
+        .add(carried.x),
+      t.mul(sink.negate()).add(sin(t.mul(0.2).add(s.w.mul(9))).mul(0.2)),
+      cos(t.mul(0.11).add(s.w.mul(30)))
+        .mul(0.4)
+        .add(carried.y)
+    ) as any;
+    const centre = mod(s.xyz.add(drift).sub(eye), BOX)
+      .add(eye)
+      .sub(BOX / 2) as any;
     const d = length(centre.sub(cameraPosition)) as any;
     // Real sizes: motes a millimetre or three, flecks up to a couple of centimetres, clumps between.
     const k = s.w.mul(13.7).fract() as any;
-    const real = mote.mul(k.mul(k).mul(silt ? 0.0045 : 0.0022).add(silt ? 0.0016 : 0.0009)).add(fleck.mul(k.mul(0.008).add(0.004))).add(clump.mul(k.mul(0.004).add(0.003))) as any;
+    const real = mote
+      .mul(
+        k
+          .mul(k)
+          .mul(silt ? 0.0045 : 0.0022)
+          .add(silt ? 0.0016 : 0.0009)
+      )
+      .add(fleck.mul(k.mul(0.008).add(0.004)))
+      .add(clump.mul(k.mul(0.004).add(0.003))) as any;
     // Never drawn under about a pixel, so far ones do not flicker; they fade instead, as much as they are smaller.
     const least = d.mul(0.0011) as any;
     const size = max(real, least) as any;
@@ -327,32 +408,56 @@ export function Snow({ count, silt = false }: { count: number; silt?: boolean })
     const g = positionGeometry as any;
     const stretch = vec2(mix(float(1), float(2.6), fleck), mix(float(1), float(0.4), fleck)) as any;
     const local = vec2(g.x.mul(stretch.x), g.y.mul(stretch.y)) as any;
-    const turned = vec2(local.x.mul(cos(spin)).sub(local.y.mul(sin(spin))), local.x.mul(sin(spin)).add(local.y.mul(cos(spin)))).mul(fleck).add(local.mul(fleck.oneMinus())) as any;
+    const turned = vec2(local.x.mul(cos(spin)).sub(local.y.mul(sin(spin))), local.x.mul(sin(spin)).add(local.y.mul(cos(spin))))
+      .mul(fleck)
+      .add(local.mul(fleck.oneMinus())) as any;
     material.positionNode = centre.add(right.mul(turned.x.mul(size))).add(up.mul(turned.y.mul(size))) as any;
     const kinds = varying(vec3(mote, fleck, clump)) as any;
     const seen = varying(d) as any;
-    const onward = varying(pow(max(toEye.negate().dot(sea.toSun), 0), 6)) as any;
-    const glow = varying(stirred(centre)) as any;
     const tint = varying(s.w.mul(91.7).fract()) as any;
-    const toward = varying(centre.sub(cameraPosition)) as any;
+    // A speck's colour is the same all over it: worked out once at its corners and handed over unblended (flat), not
+    // again at every pixel. Only its outline is drawn per pixel.
+    const hue = (() => {
+      const onward = pow(max(toEye.negate().dot(sea.toSun), 0), 6) as any;
+      const tone = s.w.mul(91.7).fract() as any;
+      // Motes shine; weed and detritus are lit like anything else and seen dark against the bright water above.
+      const shine = sea.shallow.mul(0.7).add(sea.sun.mul(sea.power).mul(onward.mul(0.5).add(0.12))) as any;
+      const weed = mix(color("#5a6a2a"), color("#7a5a2a"), tone) as any;
+      const lit = sea.shallow.mul(0.35).add(sea.sun.mul(sea.power).mul(0.08)) as any;
+      // Silt: pale grey, lit from above like the rest, a little brighter toward the sun.
+      const motes = silt
+        ? color("#cfd3cf")
+            .mul(lit.mul(2))
+            .add(sea.sun.mul(sea.power).mul(onward.mul(0.12)))
+        : shine;
+      const body = mix(motes, weed.mul(lit), fleck).mul(mote.add(fleck)).add(color("#8a7a62").mul(lit).mul(clump)) as any;
+      const kept = through(d) as any;
+      const rgb = body.mul(kept).add(
+        haze(centre.sub(cameraPosition))
+          .mul(vec3(1, 1, 1).sub(kept))
+          .mul(mote.oneMinus())
+      ) as any;
+      return rgb.add(color("#5cf2ff").mul(stirred(centre).mul(6)));
+    })() as any;
+    const own = varying(hue).setInterpolation("flat") as any;
     material.colorNode = Fn(() => {
       const r = positionGeometry.xy.length() as any;
       const a = positionGeometry.y.atan(positionGeometry.x) as any;
       // A clump is ragged at its edge.
-      const ragged = r.mul(float(1).add(sin(a.mul(3).add(tint.mul(20))).mul(0.25).mul(kinds.z))) as any;
+      const ragged = r.mul(
+        float(1).add(
+          sin(a.mul(3).add(tint.mul(20)))
+            .mul(0.25)
+            .mul(kinds.z)
+        )
+      ) as any;
       const shape = smoothstep(1, 0.55, ragged) as any;
       const fade = smoothstep(0.15, 0.4, seen).mul(smoothstep(BOX / 2, BOX / 2 - 1.5, seen)) as any;
-      // Motes shine; weed and detritus are lit like anything else and seen dark against the bright water above.
-      const shine = sea.shallow.mul(0.7).add(sea.sun.mul(sea.power).mul(onward.mul(0.5).add(0.12))) as any;
-      const weed = mix(color("#5a6a2a"), color("#7a5a2a"), tint) as any;
-      const lit = sea.shallow.mul(0.35).add(sea.sun.mul(sea.power).mul(0.08)) as any;
-      // Silt: pale grey, lit from above like the rest, a little brighter toward the sun.
-      const motes = silt ? color("#cfd3cf").mul(lit.mul(2)).add(sea.sun.mul(sea.power).mul(onward.mul(0.12))) : shine;
-      const body = mix(motes, weed.mul(lit), kinds.y).mul(kinds.x.add(kinds.y)).add(color("#8a7a62").mul(lit).mul(kinds.z)) as any;
-      const kept = through(seen) as any;
-      const rgb = body.mul(kept).add(haze(toward).mul(vec3(1, 1, 1).sub(kept)).mul(kinds.x.oneMinus())) as any;
-      const alpha = shape.mul(fade).mul(cover).mul(silt ? float(0.65) : mix(float(0.8), float(0.9), kinds.x.oneMinus())) as any;
-      return vec4(rgb.add(color("#5cf2ff").mul(glow.mul(6))), alpha);
+      const alpha = shape
+        .mul(fade)
+        .mul(cover)
+        .mul(silt ? float(0.65) : mix(float(0.8), float(0.9), kinds.x.oneMinus())) as any;
+      return vec4(own, alpha);
     })() as any;
     const mesh = new THREE.Mesh(geometry, material);
     mesh.frustumCulled = false;
@@ -388,4 +493,3 @@ export function Light() {
     </>
   );
 }
-

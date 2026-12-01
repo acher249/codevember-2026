@@ -5,11 +5,11 @@ import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three/webgpu";
 import { orbitControls, orbitPoint } from "../shared/engine/controls";
 import { focusBlur, focusDistance } from "../shared/engine/Post";
-import { useQuality } from "../shared/engine/quality";
+import { scenePhase, useQuality } from "../shared/engine/quality";
 import { useSetting } from "../shared/engine/settings";
 import { useMusic } from "../shared/engine/sound";
 import { useLook } from "../shared/engine/Stage";
-import type { DayDefinition } from "../shared/engine/types";
+import type { DayDefinition, QualityTier } from "../shared/engine/types";
 import { followPrompt } from "../shared/ui/Follow";
 import { shareResult } from "../shared/ui/Share";
 import { ForestScene } from "./forest";
@@ -33,6 +33,8 @@ const LOOK = {
   haze: 0
 };
 
+const RANK: Record<QualityTier, number> = { low: 0, medium: 1, high: 2 };
+
 // How much the water has been stirred since the page opened, for the follow card's moment.
 const stirring = { amount: 0, bursts: 0, earned: false };
 
@@ -49,7 +51,14 @@ function Scene() {
     voice.current(current);
   }, [current]);
   const { tier } = useQuality();
-  const fine = tier === "low" ? 0.5 : tier === "medium" ? 0.75 : 1;
+  // How much there is (specks, weed, stones, kelp, the surface's mesh) follows the tier while the loader judges it, and
+  // once the forest is shown only ever up (a higher tier is picked by hand): Auto stepping down later changes only the
+  // passes, and never rebuilds the forest in view (a stall, and every plant's sway starting over). The warm-up's own
+  // steps down all come before the scene goes live, so the first picture is as it was.
+  const countedTier = useRef<QualityTier>(tier);
+  if (scenePhase.current !== "live" || RANK[tier] > RANK[countedTier.current]) countedTier.current = tier;
+  const counted = countedTier.current;
+  const fine = counted === "low" ? 0.5 : counted === "medium" ? 0.75 : 1;
   // Assets are loaded by the tier the visit starts on, so a later step down never reloads and remounts a scene.
   const startFine = useRef(fine).current;
   const camera = useThree((state) => state.camera) as THREE.PerspectiveCamera;
@@ -156,6 +165,7 @@ function Scene() {
   };
 
   const scratch = useMemo(() => new THREE.Vector3(), []);
+  const screenAt = useMemo(() => new THREE.Vector2(), []);
   // Smoothed frame time, so one slow frame does not jerk everything forward.
   const steady = useRef(1 / 60);
   useFrame((_, raw) => {
@@ -169,7 +179,7 @@ function Scene() {
     // A sweep of the pointer, as a line moving sideways through the water.
     const p = pointer.current;
     if (p.inside) {
-      ray.setFromCamera(new THREE.Vector2(p.x, p.y), camera);
+      ray.setFromCamera(screenAt.set(p.x, p.y), camera);
       const dir = ray.ray.direction.clone();
       if (was.current && p.fresh) {
         const sweep = dir.clone().sub(was.current).divideScalar(Math.max(raw, 1e-3));
@@ -202,11 +212,11 @@ function Scene() {
     <>
       <Backdrop />
       <Light />
-      <Snow count={Math.round((tier === "low" ? 3000 : tier === "medium" ? 6000 : 9000) * look.snow)} />
-      <Snow silt count={Math.round((tier === "low" ? 4000 : tier === "medium" ? 8000 : 12000) * look.snow)} />
-      <Atmosphere motes={tier === "low" ? 500 : tier === "medium" ? 900 : 1500} />
-      <Atmosphere rising motes={tier === "low" ? 2400 : tier === "medium" ? 4800 : 8000} />
-      <Atmosphere rising far motes={tier === "low" ? 6000 : tier === "medium" ? 12000 : 20000} />
+      <Snow count={Math.round((counted === "low" ? 3000 : counted === "medium" ? 6000 : 9000) * look.snow)} />
+      <Snow silt count={Math.round((counted === "low" ? 4000 : counted === "medium" ? 8000 : 12000) * look.snow)} />
+      <Atmosphere motes={counted === "low" ? 500 : counted === "medium" ? 900 : 1500} />
+      <Atmosphere rising motes={counted === "low" ? 2400 : counted === "medium" ? 4800 : 8000} />
+      <Atmosphere rising far motes={counted === "low" ? 6000 : counted === "medium" ? 12000 : 20000} />
       <ForestScene active fine={fine} startFine={startFine} />
     </>
   );
