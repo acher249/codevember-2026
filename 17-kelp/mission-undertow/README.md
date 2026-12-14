@@ -21,7 +21,7 @@ Open [Mission: Undertow](http://localhost:3000/17-kelp/mission-undertow/) in a W
 | Touch | Hold the left half to swim and drag to look |
 | N or sun and moon icons | Toggle day and night |
 
-Follow the amber diamond. Coral icons on sonar mark the boats overhead. Reach the Echo 02 airlock and stay within 1.55 metres for 1.8 seconds to restore power. The station lights come back on before the ending fades in. Reload to replay.
+Follow the amber diamond. Coral icons on sonar mark the boats overhead. Reach the Echo 02 airlock and stay within 1.55 metres for 1.8 seconds to restore power. The station lights come back on, the wheel turns and the airlock swings open. The ending includes a button to share the live dive. Reload to replay.
 
 ## How it works
 
@@ -33,6 +33,8 @@ Follow the amber diamond. Coral icons on sonar mark the boats overhead. Reach th
 ## Sound
 
 The public version runs without recordings. [soundtrack.ts](soundtrack.ts) synthesizes breathing, swimming, underwater ambience and passing engines. Radio tones replace the recorded voice lines.
+
+To add your own optional music, place a quietly mixed track in `public/assets/mission-undertow/music.mp3` and set `UNDERTOW_MUSIC_URL=/assets/mission-undertow/music.mp3` in `.env.local` before starting or building the site. It loops from the start of the dive and dips during radio cues. You can use music with the synthesized effects.
 
 To use your own recordings locally, place these MP3s in `public/assets/mission-undertow/` and append `?audio=local` to the URL. The repository ignores those files. The rescue works with or without audio.
 

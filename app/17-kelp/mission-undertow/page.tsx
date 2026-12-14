@@ -9,7 +9,7 @@ export const metadata = {
 export default function UndertowPage() {
   return (
     <main style={{ position: "fixed", inset: 0 }}>
-      <Dive />
+      <Dive musicUrl={process.env.UNDERTOW_MUSIC_URL} />
       <Link prefetch={false} href="/17-kelp/" style={{ position: "absolute", top: 16, left: 20, zIndex: 7, color: "#dffff9" }}>
         ← Day 17 · Kelp
       </Link>

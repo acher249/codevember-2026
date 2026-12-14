@@ -33,7 +33,7 @@ export function paintInstruments(ctx:CanvasRenderingContext2D,w:number,h:number,
   }
   text(`${String(Math.round(heading)%360).padStart(3,"0")}°   ${["N","NE","E","SE","S","SW","W","NW"][Math.round(heading/45)%8]}`,cx,top,cyan,"center",1.15);
   pointer(cx,top+35,0,compact?9:13);
-  const navX=pad+40;
+  const navX=pad+52;
   const navY=short?99:compact?top+76:Math.max(h*.15,108);
   const breath=reducedMotion?1:.5-.5*Math.cos(s.time*1.82);
   ctx.save();

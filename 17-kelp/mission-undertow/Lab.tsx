@@ -18,6 +18,7 @@ const TAU = Math.PI * 2;
 function stationShapes(far: boolean) {
   return {
     survey:displayFace(0), telemetry:displayFace(1), stationId:displayFace(2), warning:displayFace(3),
+    collar: new THREE.RingGeometry(.61,1.03,far?28:96),
     block: new THREE.BoxGeometry(1,1,1),
     shell: new THREE.CylinderGeometry(1,1,1,far?20:72),
     skin: new THREE.CylinderGeometry(1,1,1,far?28:96,1,true),
@@ -381,10 +382,18 @@ function buildLab() {
   barrel(8.15,2.2,4.8,1.31);
   barrel(-.25,-8.4,4.3,1.38);
   passage(0,1.75,0,5.65,1.01);
-  part("shell",[0,2.67,5.82],[1.03,.34,1.03],paint,[Math.PI/2,0,0]);
-  part("shell",[0,2.67,6.02],[.81,.12,.81],iron,[Math.PI/2,0,0]);
+  // Open collar with a recessed, illuminated pressure chamber behind the wet door.
+  const axial:Point=[Math.PI/2,0,0];
+  part("skin",[0,2.67,5.86],[1.03,.48,1.03],paint,axial);
+  part("collar",[0,2.67,6.1],[1,1,1],seam);
+  part("shell",[0,2.67,5.76],[.69,.04,.69],rubber,axial);
+  for(const z of [5.8,5.94,6.065]){
+    part("flange",[0,2.67,z],[.6,.6,.6],iron);
+    part("ring",[0,2.67,z+.024],[.56,.56,.56],z===5.8?warm:cool,undefined,"lamp");
+  }
+  part("orb",[0,2.67,5.79],[.35,.35,.02],"#163642");
+  part("ring",[0,2.67,5.82],[.35,.35,.35],warm,undefined,"lamp");
   part("flange",[0,2.67,6.10],[.77,.77,.77],alloy);
-  part("orb",[0,2.67,6.12],[.60,.60,.04],"#485a59");
   // Recessed iris bolts, a locator strip and twin handles around the wet hatch.
   for(let i=0;i<12;i++){
     const theta=i*TAU/12;
@@ -392,17 +401,36 @@ function buildLab() {
     part("rod",[x,y,6.154],[.037,.08,.037],iron,[Math.PI/2,0,0]);
     part("rod",[x,y,6.199],[.02,.013,.02],alloy,[Math.PI/2,0,0]);
   }
+  const hinge=new THREE.Group(), door=new THREE.Group(), wheel=new THREE.Group();
+  hinge.position.set(-.68,2.67,6.21);
+  door.position.set(.68,0,-.04);
+  wheel.position.z=.11;
+  station.add(hinge);
+  hinge.add(door);
+  door.add(wheel);
+  pipe([-.68,2.39,6.21],[-.68,2.95,6.21],.056,alloy);
+  parent=door;
+  part("shell",[0,0,0],[.654,.11,.654],iron,axial);
+  part("orb",[0,0,.046],[.6,.6,.032],"#485a59");
+  part("ring",[0,0,.061],[.6,.6,.6],alloy);
+  part("warning",[0,-.42,.08],[.36,.16,1],"#ffffff",undefined,"readout");
   for(const side of [-1,1]){
     const x=side*.44;
-    pipe([x,2.50,6.24],[x,2.84,6.24],.024,alloy);
-    for(const y of [2.50,2.84])pipe([x,y,6.12],[x,y,6.24],.023,iron);
+    pipe([x,-.17,.165],[x,.17,.165],.024,alloy);
+    for(const y of [-.17,.17])pipe([x,y,.05],[x,y,.165],.023,iron);
+    part("block",[-.56,side*.19,.056],[.24,.085,.075],seam);
   }
-  for(let i=-2;i<=2;i++)part("block",[i*.085,3.24,6.16],[.059,.026,.04],cool,undefined,"lamp");
-  part("flange",[0,2.64,6.20],[.24,.24,.24],orange);
+  for(let i=-2;i<=2;i++)part("block",[i*.085,.53,.08],[.059,.026,.04],cool,undefined,"lamp");
+  parent=wheel;
+  part("flange",[0,0,0],[.25,.25,.25],orange);
+  part("rod",[0,0,0],[.071,.1,.071],iron,axial);
+  part("rod",[0,0,.055],[.042,.02,.042],alloy,axial);
   for(let i=0;i<3;i++){
     const a=i*TAU/3;
-    pipe([0,2.64,6.20],[Math.cos(a)*.24,2.64+Math.sin(a)*.24,6.20],.019,alloy);
+    pipe([0,0,0],[Math.cos(a)*.25,Math.sin(a)*.25,0],.019,alloy);
   }
+  part("block",[.25,0,.012],[.045,.065,.03],warm,undefined,"lamp");
+  parent=station;
   for(let i=0;i<5;i++){
     const h=1.79-i*.24, z=6.22+i*.31;
     part("block",[0,h,z],[1.27,.095,.36],seam);
@@ -420,12 +448,9 @@ function buildLab() {
   part("block",[0,3.68,6.04],[1.28,.54,.13],rubber);
   part("stationId",[0,3.68,6.107],[1.21,.49,1],"#ffffff",undefined,"readout");
   details.push(()=>{
-    part("warning",[0,2.235,6.162],[.36,.16,1],"#ffffff",undefined,"readout");
-    part("rod",[0,2.64,6.218],[.071,.086,.071],iron,[Math.PI/2,0,0]);
-    part("rod",[0,2.64,6.268],[.042,.02,.042],alloy,[Math.PI/2,0,0]);
     for(let i=0;i<24;i++){
       const a=i*TAU/24;
-      part("block",[.915*Math.cos(a),2.67+.915*Math.sin(a),6.003],
+      part("block",[.915*Math.cos(a),2.67+.915*Math.sin(a),6.114],
         [.134,.082,.044],i%3===0?orange:seam,[0,0,a]);
     }
     for(const side of [-1,1]){
@@ -439,7 +464,7 @@ function buildLab() {
     }
     for(let i=0;i<12;i++){
       const a=i*TAU/12;
-      part("block",[.59*Math.cos(a),2.67+.59*Math.sin(a),6.123],[.095,.12,.069],seam,[0,0,a]);
+      part("block",[.70*Math.cos(a),2.67+.70*Math.sin(a),6.11],[.065,.09,.046],seam,[0,0,a]);
     }
   });
   for(const [x,z] of stationLamps){
@@ -554,7 +579,13 @@ function buildLab() {
       rov.rotation.set(.035*Math.sin(t*.65+i),Math.atan2(tangent.x,tangent.y),.035*Math.sin(t*.41+i),"YXZ");
     });
   }
-  return {station,patrol,setDetail,panel,pulse,researchLight,lamp,lighting,owned:[lighting.field,halos.geometry,halos.material,atlas,...wing.children.filter(c=>c instanceof THREE.InstancedMesh),secondLamp,cabinFill,...Object.values(distant),...instances,...Object.values(shapes),...Object.values(paints),entryLight,researchLight,headlight]};
+  function openHatch(elapsed:number){
+    const {smootherstep}=THREE.MathUtils;
+    wheel.rotation.z=-TAU*.82*smootherstep(elapsed,.55,2.05);
+    door.position.z=-.04+.06*smootherstep(elapsed,1.94,2.38);
+    hinge.rotation.y=-1.68*smootherstep(elapsed,2.3,4.35);
+  }
+  return {station,openHatch,patrol,setDetail,panel,pulse,researchLight,lamp,lighting,owned:[lighting.field,halos.geometry,halos.material,atlas,...wing.children.filter(c=>c instanceof THREE.InstancedMesh),secondLamp,cabinFill,...Object.values(distant),...instances,...Object.values(shapes),...Object.values(paints),entryLight,researchLight,headlight]};
 }
 
 export function Lab({state}:{state:Flight}){
@@ -566,6 +597,7 @@ export function Lab({state}:{state:Flight}){
     lab.setDetail(camera.position);
     const dip=Math.pow(Math.max(0,Math.sin(t*.89)*Math.cos(t*.44)),22);
     const power=state.complete?THREE.MathUtils.smoothstep(state.time-state.restoredAt,0,1.65):0;
+    if(state.complete)lab.openHatch(state.time-state.restoredAt);
     lab.lighting.power.value=power;
     lab.lamp.color.setScalar(.79+.53*power-.09*dip*(1-power));
     lab.researchLight.intensity=12+16*power-4*dip*(1-power);

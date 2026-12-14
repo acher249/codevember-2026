@@ -195,6 +195,8 @@ export function BoatPass({state}:{state:Flight}){
         bus.radioFreeAt=bus.context.currentTime+cue.buffer.duration;
       }
     }
+    // Keep the music low across the short gap between the two boat messages.
+    state.radioPlaying=!!bus && bus.context.currentTime<bus.radioFreeAt;
   },-.25);
   useEffect(()=>{
     if(!window.AudioContext)return;

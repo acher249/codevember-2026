@@ -122,3 +122,28 @@
 .ut-light button:hover {background:#94dae21f}
 .ut-light button[aria-pressed=true] {background:#b5eee8;color:#082730}
 .ut-light button:focus-visible {outline:2px solid white;outline-offset:2px}
+
+.ut-corner {
+  position:absolute;z-index:3;top:max(9px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));
+}
+.ut-profiles,.ut-follow,.ut-share {display:flex;align-items:center;justify-content:center}
+.ut-profiles {
+  color:#d8f8ff;background:#031820b8;border:1px solid #a1e2f047;border-radius:6px;
+}
+.ut-profiles a {display:grid;place-items:center;width:38px;height:36px;color:inherit;border-radius:5px}
+.ut-profiles a:hover {background:#94dae22e;color:white}
+.ut-profiles a:focus-visible,.ut-share:focus-visible {outline:2px solid white;outline-offset:3px}
+.ut-ending {
+  background:radial-gradient(ellipse at 50% 0%,#10373f,transparent 68%),#020a0c;
+  overflow:auto;padding:24px 12px;
+}
+.ut-rescue {display:grid;justify-items:center;gap:14px;text-align:center}
+.ut-restored {font:600 11px/1.4 monospace;letter-spacing:.22em;text-transform:uppercase;color:#85e7d2}
+.ut-restored::before {content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#89ffcb;box-shadow:0 0 10px #7fffc7;margin:0 10px 2px 0}
+.ut-share {
+  gap:10px;margin-top:clamp(4px,3vh,22px);padding:0 22px;min-height:46px;
+  border:0;border-radius:6px;background:#abefe5;color:#062329;font-family:inherit;font-size:15px;font-weight:600;cursor:pointer;
+}
+.ut-share:hover {background:#dcfff9}
+.ut-follow {gap:14px;color:#bcdbdc;font-size:15px;margin-top:6px}
+.ut-rescue input {width:min(80vw,360px);padding:8px;background:#061a21;color:white;border:1px solid #508586}

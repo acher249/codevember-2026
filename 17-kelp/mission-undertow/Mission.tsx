@@ -21,8 +21,11 @@ import { BoatPass } from "./BoatPass";
 const LINK_DELAY_MS=5000;
 const hatch = shelfPoint(45.5,0);
 const destination=new Vector3(hatch.x,labGround+2.64,hatch.z);
+const approach=shelfPoint(43.75,0);
+const viewingPoint=new Vector3(approach.x,labGround+2.73,approach.z);
+const outward=new Vector3(-Math.sin(shelfHeading),0,Math.cos(shelfHeading));
 function flight(finish:()=>void) {
-  return { finish, active:false, briefingPlaying:false, yaw:0, pitch:0, swimming:false, speed:0, time:0, beats:0, complete:false, restoredAt:-1, intelAt:-1, scan:0,
+  return { finish, active:false, briefingPlaying:false, radioPlaying:false, yaw:0, pitch:0, swimming:false, speed:0, time:0, beats:0, complete:false, restoredAt:-1, intelAt:-1, scan:0,
     position:new Vector3(), target:destination, distance:0, marker:null as HTMLDivElement|null, readout:null as HTMLSpanElement|null };
 }
 export type Flight = ReturnType<typeof flight>;
@@ -51,7 +54,7 @@ function Diver({ state, report, night }: { night:boolean; state:Flight; report:(
       const bounds=canvas.getBoundingClientRect();
       touchSwim.current=e.pointerType==="touch" && e.clientX<bounds.left+bounds.width/2;
       canvas.setPointerCapture(pointer);};
-    const move=(e:PointerEvent)=>{if(pointer!==e.pointerId)return;
+    const move=(e:PointerEvent)=>{if(pointer!==e.pointerId || state.complete)return;
       state.yaw-=(e.clientX-lastX)*.006;
       state.pitch=MathUtils.clamp(state.pitch-(e.clientY-lastY)*.005,-1.35,1.35);
       lastX=e.clientX;lastY=e.clientY;};
@@ -68,13 +71,18 @@ function Diver({ state, report, night }: { night:boolean; state:Flight; report:(
     if(!state.active && state.time>0)return;
     const dt=Math.min(raw,.08);
     if(state.active)state.time+=dt;
-    const held=(code:string)=>Number(keys.current.has(code));
+    const held=(code:string)=>Number(!state.complete && keys.current.has(code));
+    if(state.complete){
+      const delta=-shelfHeading-state.yaw;
+      state.yaw+=Math.atan2(Math.sin(delta),Math.cos(delta))*(1-Math.exp(-5*dt));
+      state.pitch=MathUtils.damp(state.pitch,-.03,5,dt);
+    }
     state.yaw+=(held("ArrowLeft")-held("ArrowRight"))*dt;
     state.pitch=MathUtils.clamp(state.pitch+(held("ArrowUp")-held("ArrowDown"))*dt,-1.35,1.35);
     camera.position.sub(swellOffset);
     camera.rotation.set(state.pitch,state.yaw,0,"YXZ");
     camera.getWorldDirection(direction);
-    const forward=Math.max(held("KeyW"),Number(touchSwim.current))-held("KeyS");
+    const forward=Math.max(held("KeyW"),Number(!state.complete && touchSwim.current))-held("KeyS");
     const side=held("KeyD")-held("KeyA");
     const vertical=held("KeyE")-held("KeyQ");
     const movement=Math.hypot(forward,side,vertical);
@@ -95,6 +103,13 @@ function Diver({ state, report, night }: { night:boolean; state:Flight; report:(
     // against a depth limit should not trigger kicks.
     state.swimming=movement>0 && (camera.position.x-oldX)**2+(height-oldY)**2+(camera.position.z-oldZ)**2>1e-10;
     camera.position.y=height;
+    // Stay outside the seal while charging, then drift back to frame the swing.
+    if(state.complete){
+      camera.position.lerp(viewingPoint,1-Math.exp(-4*dt));
+    }else if(camera.position.distanceToSquared(destination)<2.4){
+      const clearance=direction.subVectors(camera.position,destination).dot(outward);
+      if(clearance<.36)camera.position.addScaledVector(outward,.36-clearance);
+    }
     const wave=state.time*.93, fin=state.time*2.55;
     const sway=.082*Math.sin(wave)+.038*Math.sin(wave*.46)+.025*state.speed*Math.sin(fin);
     swellOffset.set(sway*Math.cos(state.yaw),.05*Math.sin(wave*1.31)+.018*state.speed*Math.sin(fin*2),-sway*Math.sin(state.yaw));
@@ -155,9 +170,10 @@ function Diver({ state, report, night }: { night:boolean; state:Flight; report:(
     <group position={[labCenter.x,labGround,labCenter.z]} rotation={[0,-shelfHeading,0]}><Lab state={state}/></group><BoatPass state={state}/></>;
 }
 
-export default function Mission({onStep,onFinish}:{onStep:(step:LoadStep)=>void;onFinish:()=>void}){
+export default function Mission({onStep,onFinish,musicUrl}:{musicUrl?:string;onStep:(step:LoadStep)=>void;onFinish:()=>void}){
   const state=useMemo(()=>flight(onFinish),[onFinish]), hud=useRef<HTMLCanvasElement>(null);
   const tracks=useRef<{track:HTMLAudioElement;volume:number}[]>([]);
+  const music=useRef<HTMLAudioElement|null>(null);
   const bubble=useRef<HTMLAudioElement|null>(null);
   const fadeStart=useRef<number|null>(null);
   const [step,setStep]=useState<LoadStep>("engine"),[complete,setComplete]=useState(false);
@@ -192,16 +208,23 @@ export default function Mission({onStep,onFinish}:{onStep:(step:LoadStep)=>void;
     const context=canvas.getContext("2d");
     if(!context)return;
     const motionPreference=window.matchMedia("(prefers-reduced-motion: reduce)");
-    let frame=0,last=0;
+    let frame=0,last=0,musicGain=1;
     const draw=(now:number)=>{
       if(now-last>=50){
+        const dt=Math.min(.1,(now-last)/1000);
         last=now;
+        // The file is already attenuated 12 dB, even on devices with fixed media volume.
+        if(music.current && fadeStart.current===null){
+          const speaking=state.briefingPlaying || state.radioPlaying;
+          musicGain=MathUtils.damp(musicGain,speaking?.4:1,speaking?20:2.5,dt);
+          music.current.volume=musicGain;
+        }
         const width=canvas.clientWidth,height=canvas.clientHeight,ratio=Math.min(devicePixelRatio,2);
         if(canvas.width!==Math.round(width*ratio)||canvas.height!==Math.round(height*ratio)){canvas.width=Math.round(width*ratio);canvas.height=Math.round(height*ratio);}
         context.setTransform(ratio,0,0,ratio,0,0);paintInstruments(context,width,height,state,motionPreference.matches);
         if(fadeStart.current!==null){
           const gain=MathUtils.clamp(1-(now-fadeStart.current)/1500,0,1);
-          for(const {track,volume} of tracks.current)track.volume=volume*gain;
+          for(const {track,volume} of tracks.current)track.volume=volume*gain*(track===music.current?musicGain:1);
         }
       }
       frame=requestAnimationFrame(draw);
@@ -230,6 +253,9 @@ export default function Mission({onStep,onFinish}:{onStep:(step:LoadStep)=>void;
       if(name==="bubbles")bubble.current=track;
       return {track,volume,delayed:name==="opening-briefing"};
     });
+    // Reuse the audio already buffered while the shaders were compiling.
+    const score=music.current;
+    if(score)clips.unshift({track:score,volume:1,delayed:false});
     tracks.current=clips;
     // Count only visible dive time. Bring the visor online even when the
     // browser requires a gesture before it will let the radio play.
@@ -261,15 +287,19 @@ export default function Mission({onStep,onFinish}:{onStep:(step:LoadStep)=>void;
     }
     visibility();
     window.addEventListener("keydown",play);
-    window.addEventListener("pointerup",play);
+    window.addEventListener("pointerdown",play);window.addEventListener("pointerup",play);
     document.addEventListener("visibilitychange",visibility);
     return ()=>{
       window.clearTimeout(timer);
-      state.active=false;window.removeEventListener("keydown",play);window.removeEventListener("pointerup",play);
+      state.active=false;window.removeEventListener("keydown",play);window.removeEventListener("pointerdown",play);window.removeEventListener("pointerup",play);
       document.removeEventListener("visibilitychange",visibility);
-      clips.forEach(({track})=>{track.pause();track.removeAttribute("src");track.load();});tracks.current=[];bubble.current=null;
+      for(const {track} of clips){
+        track.pause();
+        if(track!==score){track.removeAttribute("src");track.load();}
+      }
+      tracks.current=[];bubble.current=null;
     };
-  },[state,step]);
+  },[state,step,musicUrl]);
   useEffect(()=>{
     if(complete && bubble.current){
       bubble.current.currentTime=0;
@@ -277,6 +307,7 @@ export default function Mission({onStep,onFinish}:{onStep:(step:LoadStep)=>void;
     }
   },[complete]);
   return <section className="undertow">
+    {musicUrl && <audio ref={music} src={musicUrl} loop preload="auto"/>}
     <Stage day={days[16]} onStep={setStep}>{diver}</Stage>
     <div className={online?"ut-link ut-online":"ut-link"} aria-hidden="true">
       <svg className="ut-rails" viewBox="0 0 1000 600" preserveAspectRatio="none" fill="none">
